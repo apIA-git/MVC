@@ -719,8 +719,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
 
     //--- Todas as legendas, na ordem - mesmos textos do AP_LEGENDA (o browse compara o texto)
     Case cTrans == "LEGS"
-        aRet := {{"Excluida", "cinza"}, ;
-                 {"Nao requer aprovacao", "cinza"}, {"Pre-aprovada (sem aprovacao do cliente)", "azul"}, ;
+        aRet := {{"Nao requer aprovacao", "cinza"}, {"Pre-aprovada (sem aprovacao do cliente)", "azul"}, ;
                  {"Aguardando pre-aprovacao interna", "amarelo"}, {"Pre-recusada (interna)", "cinzaEscuro"}, ;
                  {"Recusada (cliente)", "rosa"}, ;
                  {"Recusada (manual)", "rosa"}, {"Recusada", "rosa"}, ;
@@ -1070,8 +1069,6 @@ Static Function AP_LEGENDA(aDados)
     Local lAnt  := !Empty(cDig) .And. cDig < AllTrim(SuperGetMV("MV_CNSAINI", .F., "20261014"))
 
     Do Case
-    Case cAp == "C"   // Excluir do portal: a OS fica marcada (numero nao pula)
-        Return {"Excluida", "cinza"}
     Case lAnt .And. cAp == "A"
         Return {"Aprovada", "verde"}
     Case lAnt .And. cAp == "N" .And. !lApv .And. !Empty(dEnv)
@@ -1123,6 +1120,7 @@ Static Function AP_ENVIAR(cOs, aPara, cToken, dValid)
     Local cDesc := AP_DESCHTML(cOs)
     Local cUrl  := AllTrim(SuperGetMV("MV_CNSAURL", .F., "https://www.apia.com.br/Aprovador-OS"))
     Local cLink := ""
+    Local cAmb  := AllTrim(SuperGetMV("MV_CNSAAMB", .F., ""))
     Local cObs  := ""
     Local nI    := 0
 
@@ -1131,6 +1129,10 @@ Static Function AP_ENVIAR(cOs, aPara, cToken, dValid)
         cUrl := Left(cUrl, Len(cUrl) - 1)
     EndDo
     cLink := cUrl + If("/aprovacao" $ Lower(cUrl), "/", "/?t=") + cToken
+    // Ambiente que gravou o token (PRD/HML): sem ?amb o portal consulta o REST padrao dele.
+    If !Empty(cAmb)
+        cLink += If("?" $ cLink, "&", "?") + "amb=" + Lower(cAmb)
+    EndIf
     cObs := '<div style="text-align:center;margin:8px 0 16px">' + ;
         '<a href="' + cLink + '" style="display:inline-block;background-color:#1a7fc1;color:#ffffff;' + ;
         'font-size:15px;font-weight:bold;padding:12px 28px;border-radius:6px;text-decoration:none">' + ;

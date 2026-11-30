@@ -53,7 +53,6 @@ Local aRotina  := {}
     ADD OPTION aRotina TITLE "Visualizar"   ACTION "apia.cnsa002.U_OS_TELA(1)"       OPERATION 2 ACCESS 0
     ADD OPTION aRotina TITLE "Incluir"      ACTION "apia.cnsa002.U_OS_TELA(3)"       OPERATION 3 ACCESS 0
     ADD OPTION aRotina TITLE "Alterar"      ACTION "apia.cnsa002.U_OS_TELA(4)"       OPERATION 4 ACCESS 0
-    ADD OPTION aRotina TITLE "Excluir"      ACTION "apia.cnsa002.U_OS_TELA(5)"       OPERATION 5 ACCESS 0
     ADD OPTION aRotina TITLE "Copiar"       ACTION "apia.cnsa002.U_OS_COPIARTELA"    OPERATION 0 ACCESS 0
     ADD OPTION aRotina TITLE "Legenda"      ACTION "apia.cnsa002.U_OS_LEGENDA"       OPERATION 0 ACCESS 0
     ADD OPTION aRotina TITLE "Historico Aprovacao" ACTION "apia.cnsa004.U_CNS004(SZ1->Z1_OS)" OPERATION 0 ACCESS 0
@@ -252,11 +251,6 @@ Static Function OS_PREVALIDA(p_oModel)
         If oModelSZ1:GetValue("Z1_TRANS") <> 0 .And. SA1->(FieldPos("A1_CTRANS")) > 0 .And. ;
                 AllTrim(Posicione("SA1", 1, xFilial("SA1") + oModelSZ1:GetValue("Z1_CLI") + oModelSZ1:GetValue("Z1_LOJA"), "A1_CTRANS")) == "N"
             p_oModel:SetErrorMessage("SZ1MASTER", "Z1_TRANS", "SZ1", "Z1_TRANS", "CNSA002", "Cliente nao paga translado: marque Translado = Nao.")
-            Return .F.
-        EndIf
-        // OS excluida (Excluir do portal = marca C, a OS fica) nao e alterada.
-        If p_oModel:GetOperation() == 4 .And. AllTrim(SZ1->Z1_APROVAD) == "C"
-            p_oModel:SetErrorMessage("SZ1MASTER", "Z1_APROVAD", "SZ1", "Z1_APROVAD", "CNSA002", "OS excluida nao pode ser alterada.")
             Return .F.
         EndIf
         // OS criada nao muda de cliente.
@@ -1485,7 +1479,7 @@ User Function OS_APILISTAR() As Logical
                         Z1_DTOS, Z1_INTERNO, Z1_LOCAL, Z1_HRINI, Z1_INI, Z1_HRFIM, Z1_FIM, Z1_TRANS, Z1_PREVIST, ;
                         Z1_HRTOT, Z1_TOTAL, Z1_TEC, Z1_NUMPRO, Z1_PV, Z1_ALMOCO, Z1_PROJET, Z1_REVISA, ;
                         Z1_TAREFA, Z1_CHPSD, Z1_CHTOTVS, Z1_CHHDK, Z1_IDCH, Z1_OSDESE, Z1_OSENVCL, Z1_LIN, Z1_VLRHR, Z1_APROVAD, Z1_FATURAR, ;
-                        Z1_APVTIPO, Z1_APVDATA, Z1_ENVDT, Z1_APVDOR, ;
+                        Z1_APVTIPO, Z1_APVDATA, Z1_ENVDT, ;
                         COUNT(*) OVER() AS SZ1_TOTAL
                     FROM %Table:SZ1% SZ1
                     WHERE Z1_FILIAL = %xFilial:SZ1%
@@ -1577,8 +1571,6 @@ User Function OS_APILISTAR() As Logical
             oLinha['status']         := OS_STATUSCALC(AllTrim((cAlias)->Z1_APROVAD), AllTrim((cAlias)->Z1_FATURAR), cTecAtual)
             oLinha['aprovad']        := AllTrim((cAlias)->Z1_APROVAD)
             oLinha['apvtipo']        := AllTrim((cAlias)->Z1_APVTIPO)
-            // Quem aprovou/recusou - na OS excluida (C), quem excluiu.
-            oLinha['apvdor']         := AllTrim((cAlias)->Z1_APVDOR)
             oLinha['aprovacao']      := apia.cnsa004.U_CNSAPR("LEG", {(cAlias)->Z1_APROVAD, (cAlias)->Z1_APVTIPO, ;
                                             (cAlias)->Z1_APVDATA, (cAlias)->Z1_ENVDT, (cAlias)->Z1_DTDIGIT})[1]
             AAdd(aRetorno, oLinha)
@@ -1605,70 +1597,6 @@ User Function OS_APILISTAR() As Logical
     End Sequence
 
 Return OS_ERRO(500, "Falha ao listar as OS: " + U_CNSOUTL("ERRO", cErroBlk, oErroRec))
-
-/*/{Protheus.doc} OS_APIEXCLUIR
-POST /CNSAOSEXCLUIR - exclui a OS.
-@return lOk   JSON via oRest:setStatusResponse (200 se excluiu, 404 se a OS nao existir, 400/500 em erro)
-/*/
-@Post(endpoint="/CNSAOSEXCLUIR")
-User Function OS_APIEXCLUIR() As Logical
-    Local cErroBlk := ""  // descricao do erro (o objeto do Recover pode vir sem texto)
-    Local oErroRec := Nil  // objeto do erro (erro do framework nao passa pelo bErro)
-    Local jQuery     := OS_PARAMS() As Json
-    Local cOs        := AllTrim(OS_LERJSONTXT(jQuery,"os")) As Character
-    Local bErro      := Nil
-
-    oRest:setKeyHeaderResponse("Content-Type", "application/json")
-
-    // Usuario de servico (pagina do cliente) so acessa /CNSAAPROVA.
-    If U_CNSSERVICO()
-        Return OS_ERRO(403, "Usuario sem acesso a este recurso.")
-    EndIf
-
-    // Sem o ErrorBlock o erro nao cai no Recover. Restaurado em toda saida.
-    bErro := ErrorBlock({|e| cErroBlk := cValToChar(e:Description), Break(e)})
-    Begin Sequence
-
-        If Empty(cOs)
-            ErrorBlock(bErro)
-            Return OS_ERRO(400, "Informe o numero da OS.")
-        EndIf
-
-        DbSelectArea("SZ1")
-        SZ1->(DbSetOrder(1))
-        If !SZ1->(DbSeek(cFilAnt + PadR(cOs, TamSX3("Z1_OS")[1])))
-            ErrorBlock(bErro)
-            Return OS_ERRO(404, "OS nao encontrada.")
-        EndIf
-        // So o administrador (AA1_RSPMNT = 1) exclui OS.
-        If AllTrim(Posicione("AA1", 4, xFilial("AA1") + __cUserId, "AA1_RSPMNT")) != "1"
-            ErrorBlock(bErro)
-            Return OS_ERRO(403, "Somente administradores podem excluir OS.")
-        EndIf
-        If AllTrim(SZ1->Z1_APROVAD) == "C"
-            ErrorBlock(bErro)
-            Return OS_ERRO(400, "A OS ja esta excluida.")
-        EndIf
-
-        // Excluir nao apaga: a OS fica na base (Z1_APROVAD = "C", riscada no portal com "Excluida por") -
-        // o numero nunca pula e as interacoes/historico continuam presos a ela. Quem e quando: Z1_APVDOR/APVDATA/APVHORA.
-        RecLock("SZ1", .F.)
-        SZ1->Z1_APROVAD := "C"
-        SZ1->Z1_APVDOR  := AllTrim(Posicione("AA1", 4, xFilial("AA1") + __cUserId, "AA1_NOMTEC"))
-        SZ1->Z1_APVDATA := Date()
-        SZ1->Z1_APVHORA := Left(Time(), 5)
-        SZ1->(MsUnlock())
-
-        ErrorBlock(bErro)
-        Return oRest:setStatusResponse(200, OS_RESPOSTAOK(cOs, "OS excluida com sucesso."))
-
-    Recover
-        ErrorBlock(bErro)
-        Return OS_ERRO(500, "Falha ao excluir a OS: " + U_CNSOUTL("ERRO", cErroBlk, oErroRec))
-    End Sequence
-    ErrorBlock(bErro)
-
-Return OS_ERRO(500, "Falha ao excluir a OS: " + U_CNSOUTL("ERRO", cErroBlk, oErroRec))
 
 /*/{Protheus.doc} OS_APICOPIAR
 POST /CNSAOSCOPIAR - copia a OS.

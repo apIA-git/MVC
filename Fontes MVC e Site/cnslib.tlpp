@@ -927,6 +927,8 @@ User Function CNSOUTL(cAcao, x1, x2, x3, x4, x5, x6)
     Local nOper    := 0
     Local nI       := 0
     Local lMarca   := .F.
+    Local lConv    := .T.
+    Local xQry     := Nil
     Local nIni     := 0
     Local nFim     := 0
     Local nAgora   := 0
@@ -1066,7 +1068,7 @@ User Function CNSOUTL(cAcao, x1, x2, x3, x4, x5, x6)
         // Assunto: o do chamado; sem chamado, o servico da agenda.
         cAssunto := If(Empty(cIdCh), "", AllTrim(Posicione("ZA1", 1, xFilial("ZA1") + cIdCh, "ZA1_ASSUNT")))
         If Empty(cAssunto)
-            cAssunto := AllTrim(OUTL_CPO(oSZ6, "Z6_SERVICO"))
+            cAssunto := U_CNSOUTL("SEMHTML", OUTL_CPO(oSZ6, "Z6_SERVICO"))
         EndIf
         cAssunto := CNS001_LUPA_DECODESAFE(cAssunto)
 
@@ -1085,6 +1087,7 @@ User Function CNSOUTL(cAcao, x1, x2, x3, x4, x5, x6)
         cValor := If(Empty(cTaf), "", AllTrim(Posicione("AF9", 1, xFilial("AF9") + PadR(cProj, TamSX3("AF9_PROJET")[1]) + ;
                       PadR(cRevisa, TamSX3("AF9_REVISA")[1]) + cTaf, "AF9_DESCRI")))
         Eval(bLinha, .T., "Tarefa",          cTaf + If(Empty(cValor), "", " - " + U_CNSOUTL("TEXTO", cValor)), {"Z6_TAREFA"})
+        Eval(bLinha, .T., "Objetivo",        U_CNSOUTL("TEXTO", U_CNSOUTL("SEMHTML", OUTL_CPO(oSZ6, "Z6_SERVICO"))), {"Z6_SERVICO"})
 
         // Campos de lista da agenda (so no e-mail): titulo e descricao da opcao no dicionario.
         aCampos := {"Z6_TIPOAG", "Z6_LOCAL", "Z6_CONFIRM", "Z6_INTERNO", "Z6_COBRAR"}
@@ -1102,9 +1105,17 @@ User Function CNSOUTL(cAcao, x1, x2, x3, x4, x5, x6)
 
         // Convidados: Cliente Participa? = Sim (Z6_INTERNO = "NAO" - pergunta invertida na
         // agenda) -> todos os e-mails do chamado (ZA1_EMAIL) e do cadastro (A1_EMAIL), sem repetir.
-        // Trava a mais: Private __lA03ConvCli (portal, criada no SaveData do CNSA003) = .F.
-        // nao convida; sem ela (tela do Protheus, agenda pelo chamado) segue convidando.
-        If Upper(AllTrim(OUTL_CPO(oSZ6, "Z6_INTERNO"))) == "NAO" .And. If(Type("__lA03ConvCli") == "L", __lA03ConvCli, .T.)
+        // Trava a mais: "Convida Cliente" do portal = query a03ConvCli (S/N) da gravacao no /rest/FwModel
+        // (lida pelo oRest do REST tlpp; o CNSA003 nao repassa). Sem ela (tela do Protheus, agenda pelo
+        // chamado) segue convidando. Private __lA03ConvCli, se alguem criar, continua valendo.
+        lConv := If(Type("__lA03ConvCli") == "L", __lA03ConvCli, .T.)
+        If Type("oRest") == "O"
+            xQry := oRest:getQueryRequest()
+            If ValType(xQry) == "J" .And. ValType(xQry["a03ConvCli"]) == "C" .And. !Empty(xQry["a03ConvCli"])
+                lConv := Upper(AllTrim(xQry["a03ConvCli"])) == "S"
+            EndIf
+        EndIf
+        If Upper(AllTrim(OUTL_CPO(oSZ6, "Z6_INTERNO"))) == "NAO" .And. lConv
             cValor := If(Empty(cIdCh), "", Posicione("ZA1", 1, xFilial("ZA1") + cIdCh, "ZA1_EMAIL")) + ";" + ;
                       Posicione("SA1", 1, xFilial("SA1") + cCli + cLoja, "A1_EMAIL")
             aResp := StrTokArr2(StrTran(cValor, ",", ";"), ";", .F.)
@@ -1146,7 +1157,7 @@ User Function CNSOUTL(cAcao, x1, x2, x3, x4, x5, x6)
             Eval(bLinha, .F., "Data",           DToC(OUTL_CPO(oSZ6, "Z6_DTAGE")), {"Z6_DTAGE"})
             Eval(bLinha, .F., "Seq",            AllTrim(cValToChar(OUTL_CPO(oSZ6, "Z6_SEQ"))), {"Z6_SEQ"})
             Eval(bLinha, .F., "T&eacute;cnico", U_CNSOUTL("TEXTO", Posicione("AA1", 1, xFilial("AA1") + cTec, "AA1_NOMTEC")), {"Z6_TECNICO"})
-            Eval(bLinha, .T., "Descri&ccedil;&atilde;o", U_CNSOUTL("TEXTO", AllTrim(OUTL_CPO(oSZ6, "Z6_SERVICO"))), {"Z6_SERVICO"})
+            Eval(bLinha, .T., "Descri&ccedil;&atilde;o", U_CNSOUTL("TEXTO", U_CNSOUTL("SEMHTML", OUTL_CPO(oSZ6, "Z6_SERVICO"))), {"Z6_SERVICO"})
             For nI := 1 To Len(aCli)
                 cCartao += "<p><b>" + aCli[nI][1] + ":</b> " + aCli[nI][2] + "</p>"
             Next nI
@@ -1160,7 +1171,7 @@ User Function CNSOUTL(cAcao, x1, x2, x3, x4, x5, x6)
             xRet[AG_HRFIM]      := ""
             xRet[AG_COBRAR]     := ""
             xRet[AG_RESUMO]     := U_CNSOUTL("OPCAO", "Z6_TIPOAG", cValor)
-            xRet[AG_TITULO]     := xRet[AG_RESUMO] + If(Empty(OUTL_CPO(oSZ6, "Z6_SERVICO")), "", " | " + AllTrim(OUTL_CPO(oSZ6, "Z6_SERVICO")))
+            xRet[AG_TITULO]     := xRet[AG_RESUMO] + If(Empty(OUTL_CPO(oSZ6, "Z6_SERVICO")), "", " | " + U_CNSOUTL("SEMHTML", OUTL_CPO(oSZ6, "Z6_SERVICO")))
         EndIf
 
     //--- JSON do evento -------------------------------------------------------
@@ -1254,6 +1265,16 @@ User Function CNSOUTL(cAcao, x1, x2, x3, x4, x5, x6)
         RestArea(aResp)
 
     //--- Texto do banco -> HTML: volta UTF-8 pra CP1252 e troca acento por entidade --
+    //--- Texto sem as tags do editor (Z6_SERVICO do portal vem em HTML) ----------
+    Case cAcao == "SEMHTML"
+        xRet := StrTran(StrTran(StrTran(AllTrim(cValToChar(x1)), "&lt;", "<"), "&gt;", ">"), "&nbsp;", " ")
+        nIni := At("<", xRet)
+        While nIni > 0 .And. (nFim := At(">", xRet, nIni)) > 0
+            xRet := Left(xRet, nIni - 1) + " " + SubStr(xRet, nFim + 1)
+            nIni := At("<", xRet)
+        EndDo
+        xRet := AllTrim(StrTran(xRet, "&amp;", "&"))
+
     Case cAcao == "TEXTO"
         cValor := CNS001_LUPA_DECODESAFE(AllTrim(cValToChar(x1)))
         cValor := StrTran(StrTran(StrTran(cValor, "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
