@@ -793,7 +793,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
             WHERE ZA.ZA_FILIAL = %xFilial:SZA%
               AND (%Exp:cNovo% = 'S' OR ZA.ZA_OS = %Exp:cOs%)
               AND ZA.%NotDel%
-            ORDER BY ZA.ZA_OS DESC, ZA.ZA_SEQ
+            ORDER BY ZA.ZA_OS DESC, ZA.ZA_SEQ DESC
         EndSql
         While !(cAlias)->(Eof())
             SZA->(DbGoto((cAlias)->REC))
