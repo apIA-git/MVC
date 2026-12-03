@@ -199,6 +199,7 @@ Return {"GRAY", "BR_CINZA"}
 //   PRR  (cOs, "M", {motivo})        P -> R                      - so RESPMAN
 //   APR  (cOs, W|I|D, {ip, token})   N -> S        (I so RESPMAN; W: token reconferido na trava; D sem checagem)
 //   REC  (cOs, W|I, {motivo, ip, token})  N -> R   (I so RESPMAN; W: token reconferido na trava)
+//   DES  (cOs, "I", {motivo})        S -> regra da tarefa (desaprova) - so RESPMAN, motivo obrigatorio
 //   ENV  (cOs)                       so em N: token no link, so o SHA-256 na SZA - qualquer analista;
 //                                    aRet[5] = "E-mail enviado para: ... Falhou para: ..." 
 //   CNS  (cToken[, "T"])             link valido? devolve {lOk, cErro, jOs}; "T" = so confere -> {lOk, cErro, cOs}
@@ -301,11 +302,22 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
         EndIf
 
         Do Case
+        // Excluir: aprovada (manual ou cliente) ou faturada ninguem exclui; tecnico so a dele, RESPMAN qualquer uma.
+        Case cFase == "VLD" .And. nOper == MODEL_OPERATION_DELETE
+            Do Case
+            Case cAntes == "S"
+                aRet := {.F., "OS aprovada nao pode ser excluida.", cAntes, ""}
+            Case AllTrim(SZ1->Z1_FATURAR) == "S"
+                aRet := {.F., "OS faturada nao pode ser excluida.", cAntes, ""}
+            Case !AP_RESPMAN() .And. AllTrim(SZ1->Z1_TEC) != AllTrim(Posicione("AA1", 4, xFilial("AA1") + __cUserId, "AA1_CODTEC"))
+                aRet := {.F., "Somente o analista da OS ou o administrador pode exclui-la.", cAntes, ""}
+            EndCase
+
         Case cFase == "VLD"
             // OS aprovada/recusada: so RESPMAN altera (e a alteracao reabre).
             If (cAntes == "S" .Or. cAntes == "R") .And. !AP_RESPMAN()
-                aRet := {.F., "OS " + If(cAntes == "S", "aprovada", "recusada") + ": somente o administrador pode " + ;
-                    If(nOper == MODEL_OPERATION_DELETE, "excluir.", "alterar (a OS volta a aguardar aprovacao)."), cAntes, ""}
+                aRet := {.F., "OS " + If(cAntes == "S", "aprovada", "recusada") + ;
+                    ": somente o administrador pode alterar (a OS volta a aguardar aprovacao).", cAntes, ""}
             EndIf
 
         Case cFase == "ANT"
@@ -496,6 +508,34 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
         If aRet[1]
             AP_AVISAR(cTrans, cOs, aUsu[1], cMotivo)
             aRet := {.T., "", cNovo, cOrigem}
+        EndIf
+
+    //--- Desaprova (so RESPMAN): OS aprovada volta pela regra da tarefa, motivo no historico
+    Case cTrans == "DES"
+        cOs := xAlvo
+        If !AP_RESPMAN()
+            Return {.F., "Somente o administrador pode desaprovar a OS.", "", ""}
+        EndIf
+        If Empty(cMotivo)
+            Return {.F., "Informe o motivo para desaprovar.", "", ""}
+        EndIf
+        cErro := AP_PEGAR(cOs, "S", "Somente OS aprovada pode ser desaprovada.")
+        If !Empty(cErro)
+            Return {.F., cErro, "", ""}
+        EndIf
+        aReg := U_CNSAPR("REG", {SZ1->Z1_PROJET, SZ1->Z1_REVISA, SZ1->Z1_TAREFA})
+        aSZ1 := {{"Z1_APROVAD", aReg[1]}, {"Z1_APVTIPO", aReg[2]}, {"Z1_OSENVCL", "N"}}
+        aCampos := AP_ZERAR()
+        For nI := 1 To Len(aCampos)
+            AAdd(aSZ1, {aCampos[nI], ""})
+        Next nI
+        aUsu := AP_USUARIO()
+        aRet := AP_GRAVAR(SZ1->Z1_OS, aSZ1, ;
+            {{"ZA_APROVAD", aReg[1]}, {"ZA_APVTIPO", aReg[2]}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
+             {"ZA_DTREC", dHoje}, {"ZA_HRREC", cAgora}, {"ZA_DESCRI", "Desaprovada: " + cMotivo}})
+        AP_DESTRAVAR(cOs)
+        If aRet[1]
+            aRet := {.T., "", aReg[1], aReg[2]}
         EndIf
 
     //--- Envia ao cliente (link com token) - so em N
@@ -1316,8 +1356,8 @@ User Function CNSAPJOB()
 Return
 
 /*/{Protheus.doc} CNSAP_API
-POST /CNSAPR?os=&trans=PRE|PRR|APR|REC|ENV&motivo= (usuario logado, Basic).
-Origem: PRE/PRR = M; APR/REC = I (manual).
+POST /CNSAPR?os=&trans=PRE|PRR|APR|REC|ENV|DES&motivo= (usuario logado, Basic).
+Origem: PRE/PRR = M; APR/REC/DES = I (manual).
 /*/
 @Post(endpoint="/CNSAPR")
 User Function CNSAP_API() As Logical
@@ -1334,8 +1374,8 @@ User Function CNSAP_API() As Logical
     EndIf
 
     oRest:setKeyHeaderResponse("Content-Type", "application/json")
-    If !(cTrans $ "PRE|PRR|APR|REC|ENV") .Or. Len(cTrans) != 3 .Or. Empty(cOs)
-        Return AP_ERRO(400, "Informe os e trans (PRE, PRR, APR, REC ou ENV).")
+    If !(cTrans $ "PRE|PRR|APR|REC|ENV|DES") .Or. Len(cTrans) != 3 .Or. Empty(cOs)
+        Return AP_ERRO(400, "Informe os e trans (PRE, PRR, APR, REC, ENV ou DES).")
     EndIf
     jDados["motivo"] := AP_TXT(jQuery, "motivo")
 
