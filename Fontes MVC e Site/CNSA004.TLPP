@@ -753,6 +753,10 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
     Case cTrans == "LEG"
         // "SZA": linha posicionada - data da decisao so em S/R/A/P (N com ZA_DTREC e reabertura/invalidacao).
         If ValType(xAlvo) == "C"
+            // Linha do DES (motivo gravado como "Desaprovada: ..."): o estado novo e da regra da tarefa.
+            If Left(AllTrim(SZA->ZA_DESCRI), 12) == "Desaprovada:"
+                Return {"Desaprovada", "rosa"}
+            EndIf
             xAlvo := {SZA->ZA_APROVAD, SZA->ZA_APVTIPO, If(AllTrim(SZA->ZA_APROVAD) == "N", "", SZA->ZA_DTREC), SZA->ZA_ENVDT}
         EndIf
         aRet  := AP_LEGENDA(xAlvo)
@@ -766,7 +770,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
                  {"Pre-aprovada, a enviar", "azul"}, {"A enviar ao cliente", "azul"}, ;
                  {"Aguardando cliente", "amarelo"}, {"Prazo vencido", "rosa"}, ;
                  {"Aprovada (cliente)", "verde"}, {"Aprovada (prazo)", "azul"}, ;
-                 {"Aprovada (manual)", "azul"}, {"Aprovada", "verde"}}
+                 {"Aprovada (manual)", "azul"}, {"Aprovada", "verde"}, {"Desaprovada", "rosa"}}
 
     //--- Historico: a SZA inteira (todas as OS; com cOs, so ela) - todos os campos menos filial e hash
     //    do token, mais o evento pela mesma legenda da SZ1 (LEG "SZA") -> {aItens, aColunas}
