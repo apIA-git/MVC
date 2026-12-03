@@ -53,6 +53,7 @@ Local aRotina  := {}
     ADD OPTION aRotina TITLE "Visualizar"   ACTION "apia.cnsa002.U_OS_TELA(1)"       OPERATION 2 ACCESS 0
     ADD OPTION aRotina TITLE "Incluir"      ACTION "apia.cnsa002.U_OS_TELA(3)"       OPERATION 3 ACCESS 0
     ADD OPTION aRotina TITLE "Alterar"      ACTION "apia.cnsa002.U_OS_TELA(4)"       OPERATION 4 ACCESS 0
+    ADD OPTION aRotina TITLE "Excluir"      ACTION "apia.cnsa002.U_OS_TELA(5)"       OPERATION 5 ACCESS 0
     ADD OPTION aRotina TITLE "Copiar"       ACTION "apia.cnsa002.U_OS_COPIARTELA"    OPERATION 0 ACCESS 0
     ADD OPTION aRotina TITLE "Legenda"      ACTION "apia.cnsa002.U_OS_LEGENDA"       OPERATION 0 ACCESS 0
     ADD OPTION aRotina TITLE "Historico Aprovacao" ACTION "apia.cnsa004.U_CNS004(SZ1->Z1_OS)" OPERATION 0 ACCESS 0
@@ -1597,6 +1598,81 @@ User Function OS_APILISTAR() As Logical
     End Sequence
 
 Return OS_ERRO(500, "Falha ao listar as OS: " + U_CNSOUTL("ERRO", cErroBlk, oErroRec))
+
+/*/{Protheus.doc} OS_APIEXCLUIR
+POST /CNSAOSEXCLUIR - exclui a OS.
+@return lOk   JSON via oRest:setStatusResponse (200 se excluiu, 404 se a OS nao existir, 400/500 em erro)
+/*/
+@Post(endpoint="/CNSAOSEXCLUIR")
+User Function OS_APIEXCLUIR() As Logical
+    Local cErroBlk := ""  // descricao do erro (o objeto do Recover pode vir sem texto)
+    Local jQuery     := OS_PARAMS() As Json
+    Local cOs        := AllTrim(OS_LERJSONTXT(jQuery,"os")) As Character
+    Local oModel     := Nil
+    Local lOk        := .F.
+    Local cErro      := ""
+    Local bErro      := Nil
+    Local jFase      := JsonObject():New()
+
+    oRest:setKeyHeaderResponse("Content-Type", "application/json")
+
+    // Usuario de servico (pagina do cliente) so acessa /CNSAAPROVA.
+    If U_CNSSERVICO()
+        Return OS_ERRO(403, "Usuario sem acesso a este recurso.")
+    EndIf
+
+    // Sem o ErrorBlock o erro nao cai no Recover. Restaurado em toda saida.
+    bErro := ErrorBlock({|e| cErroBlk := cValToChar(e:Description), Break(e)})
+    Begin Sequence
+
+        If Empty(cOs)
+            ErrorBlock(bErro)
+            Return OS_ERRO(400, "Informe o numero da OS.")
+        EndIf
+
+        DbSelectArea("SZ1")
+        SZ1->(DbSetOrder(1))
+        If !SZ1->(DbSeek(cFilAnt + PadR(cOs, TamSX3("Z1_OS")[1])))
+            ErrorBlock(bErro)
+            Return OS_ERRO(404, "OS nao encontrada.")
+        EndIf
+
+        oModel := OS_MODELLEVE(MODEL_OPERATION_DELETE)
+
+        If oModel:VldData()
+            lOk := oModel:CommitData()
+        EndIf
+
+        If !lOk
+            cErro := OS_ERROMODEL(oModel, "Falha ao excluir a OS.")
+            // Commit nao gravou (o AfterTTS nao roda): solta a trava da aprovacao e descarta o aviso.
+            jFase["fase"]   := "DEP"
+            jFase["falhou"] := "S"
+            apia.cnsa004.U_CNSAPR("OS", oModel, "", jFase)
+        EndIf
+
+        oModel:DeActivate(lOk)
+
+        If !lOk
+            ErrorBlock(bErro)
+            Return OS_ERRO(400, cErro)
+        EndIf
+
+        ErrorBlock(bErro)
+        Return oRest:setStatusResponse(200, OS_RESPOSTAOK(cOs, "OS excluida com sucesso."))
+
+    Recover
+        ErrorBlock(bErro)
+        If oModel <> Nil
+            jFase["fase"]   := "DEP"
+            jFase["falhou"] := "S"
+            apia.cnsa004.U_CNSAPR("OS", oModel, "", jFase)
+        EndIf
+        Return OS_ERRO(500, If(Empty(cErroBlk), "erro sem descricao do sistema.", cErroBlk))
+    End Sequence
+    ErrorBlock(bErro)
+
+Return OS_ERRO(500, "Falha ao excluir a OS: " + If(Empty(cErroBlk), "erro sem descricao do sistema.", cErroBlk))
 
 /*/{Protheus.doc} OS_APICOPIAR
 POST /CNSAOSCOPIAR - copia a OS.
