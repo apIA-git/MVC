@@ -7,6 +7,8 @@
 // Cache do token do Graph na thread (U_CNSOUTL "TOKEN"): valor e validade em segundos.
 Static cOutlToken  := ""
 Static nOutlExpira := 0
+// Trava do numero do chamado (U_CNSOUTL "PROXCH"/"PROXCHOK") nesta thread.
+Static lProxChTrava := .F.
 
 @Get(endpoint="/CNSLIBCOMPONENTES")
 User Function CNS001_COMPONENTES_LISTAR() As Logical
@@ -888,6 +890,8 @@ Agenda no Outlook do tecnico - uma funcao, varias opcoes:
   UTF8    (cTexto)                      acento UTF-8 quebrado em 2 chars CP1252 -> CP1252
   TEXTOPURO (cHtml)                     HTML do editor -> texto puro
   NAOCOBRA (cTec, cCli, cLoja, cData, cHrIni, cHrFim)  agendamento da OS "Nao Cobrar"? -> .T./.F.
+  PROXCH  ()                            proximo ZA1_IDCH (maior + 1, acompanha o legado) e trava; "" se ocupado
+  PROXCHOK ()                           solta a trava do PROXCH (depois de gravar ou desistir)
 @author Henrique
 @since 05/10/2026
 @version P12
@@ -1400,6 +1404,36 @@ User Function CNSOUTL(cAcao, x1, x2, x3, x4, x5, x6)
             ConOut("CNSOUTLOOK: falha ao obter token do Graph: " + cValToChar(cValor))
         EndIf
         FreeObj(oJson)
+
+    //--- Proximo numero de chamado: maior ZA1_IDCH + 1 (inclui excluidos, nao reusa) ----
+    // Chamados do legado entram com o numero de la (CNSMIGRA): o proximo acompanha o legado.
+    Case cAcao == "PROXCH"
+        xRet := ""
+        For nI := 1 To 50
+            If lProxChTrava
+                Exit
+            EndIf
+            lProxChTrava := LockByName("CNSPROXCH", .T., .F.)
+            If !lProxChTrava
+                Sleep(200)
+            EndIf
+        Next nI
+        If lProxChTrava
+            cAlias := GetNextAlias()
+            BeginSql Alias cAlias
+                SELECT MAX(ZA1_IDCH) MAXID
+                FROM %Table:ZA1% ZA1
+                WHERE ZA1_FILIAL = %xFilial:ZA1%
+            EndSql
+            xRet := StrZero(Val(cValToChar((cAlias)->MAXID)) + 1, TamSX3("ZA1_IDCH")[1])
+            (cAlias)->(DbCloseArea())
+        EndIf
+
+    Case cAcao == "PROXCHOK"
+        If lProxChTrava
+            UnLockByName("CNSPROXCH", .T., .F.)
+            lProxChTrava := .F.
+        EndIf
 
     //--- Acento UTF-8 quebrado em 2 chars CP1252 -> CP1252 ---------------------
     Case cAcao == "UTF8"

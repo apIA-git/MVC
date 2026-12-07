@@ -43,11 +43,13 @@ User Function CNS001()
         EndIf
 
         // Mesmas cores do portal (shared/paleta-status.ts).
-        l_oBrowse:AddLegend( "ZA1->ZA1_STATUS == '1'", "BLUE",   "Aberto" )
-        l_oBrowse:AddLegend( "ZA1->ZA1_STATUS == '2'", "YELLOW", "Pendente Apia" )
-        l_oBrowse:AddLegend( "ZA1->ZA1_STATUS == '3'", "PINK",   "Pendente Cli." )
-        l_oBrowse:AddLegend( "ZA1->ZA1_STATUS == '4'", "GREEN",  "Fechado" )
-        l_oBrowse:AddLegend( "ZA1->ZA1_STATUS == '5'", "GRAY",   "Incompleto" )
+        // Status (12/2026): 1 Incompleto, 2 Sem Resp., 3 Assumido, 4 Pendente Apia, 5 Pendente Cli., 6 Fechado.
+        l_oBrowse:AddLegend( "ZA1->ZA1_STATUS == '1'", "GRAY",   "Incompleto" )
+        l_oBrowse:AddLegend( "ZA1->ZA1_STATUS == '2'", "ORANGE", "Sem Resp." )
+        l_oBrowse:AddLegend( "ZA1->ZA1_STATUS == '3'", "BLUE",   "Assumido" )
+        l_oBrowse:AddLegend( "ZA1->ZA1_STATUS == '4'", "YELLOW", "Pendente Apia" )
+        l_oBrowse:AddLegend( "ZA1->ZA1_STATUS == '5'", "PINK",   "Pendente Cli." )
+        l_oBrowse:AddLegend( "ZA1->ZA1_STATUS == '6'", "GREEN",  "Fechado" )
         l_oBrowse:Activate()
 
     EndIf
@@ -154,6 +156,8 @@ Static Function CH_MONTARMODEL(nOperAtivar, bTela)
     // Projeto/tarefa opcionais no chamado (Assumir, troca de tecnico) - mesmo se o dicionario marcar obrigatorio.
     l_oStrZA1:SetProperty("ZA1_PROJ",   MODEL_FIELD_OBRIGAT, .F.)
     l_oStrZA1:SetProperty("ZA1_TAREFA", MODEL_FIELD_OBRIGAT, .F.)
+    // Numero do chamado vem do U_CNSOUTL("PROXCH") na validacao (tela) ou antes (REST).
+    l_oStrZA1:SetProperty("ZA1_IDCH",   MODEL_FIELD_OBRIGAT, .F.)
 
     // CH_PREVALIDA na pos-validacao (VldData), nao no bPre: o bPre roda a cada SetValue e recusava o proprio campo.
     l_oModel := MPFormModel():New(;
@@ -211,6 +215,8 @@ Static Function CH_PREVALIDA(p_oModel)
     Local l_bOk  := .T.
     Local nOper  := p_oModel:GetOperation()
     Local oModelZA1 := Nil
+    Local aAtiv  := {}
+    Local cIdNovo := ""
 
     If nOper == 3
         oModelZA1 := p_oModel:GetModel("ZA1MASTER")
@@ -222,11 +228,6 @@ Static Function CH_PREVALIDA(p_oModel)
             EndIf
 
             If !(Type("lCnsaIncluirIncompleto") == "L" .And. lCnsaIncluirIncompleto)
-
-                If Empty(AllTrim(oModelZA1:GetValue("ZA1_TIPO")))
-                    p_oModel:SetErrorMessage("ZA1MASTER", "ZA1_TIPO", "ZA1", "ZA1_TIPO", "CNSA001", "Informe o tipo do chamado.")
-                    Return .F.
-                EndIf
 
                 // Abertura manual exige cliente (tecnico pode ficar em branco); so o e-mail passa sem.
                 If Empty(AllTrim(oModelZA1:GetValue("ZA1_CLIENT")))
@@ -243,10 +244,19 @@ Static Function CH_PREVALIDA(p_oModel)
                 oModelZA1:LoadValue("ZA1_TIPINC", "1")
             EndIf
 
-            // Nasce com tecnico = Pendente Apia; Aberto so sem tecnico (Incompleto/sem cliente fica como esta).
-            If AllTrim(oModelZA1:GetValue("ZA1_STATUS")) == "1" .And. !Empty(AllTrim(oModelZA1:GetValue("ZA1_CONSUL")))
-                oModelZA1:LoadValue("ZA1_STATUS", "2")
+            // Tela do Protheus: numera aqui (maior + 1, acompanha o legado); a trava sai depois da tela (CH_TELA).
+            If Empty(AllTrim(oModelZA1:GetValue("ZA1_IDCH")))
+                cIdNovo := U_CNSOUTL("PROXCH")
+                If Empty(cIdNovo)
+                    p_oModel:SetErrorMessage("ZA1MASTER", "ZA1_IDCH", "ZA1", "ZA1_IDCH", "CNSA001", "Numeracao de chamado ocupada. Tente novamente.")
+                    Return .F.
+                EndIf
+                oModelZA1:LoadValue("ZA1_IDCH", cIdNovo)
             EndIf
+
+            // Inclusao: sem cliente = Incompleto (1, so o e-mail); com tecnico = Assumido (3); sem tecnico = Sem Resp. (2).
+            oModelZA1:LoadValue("ZA1_STATUS", If(Empty(AllTrim(oModelZA1:GetValue("ZA1_CLIENT"))), "1", ;
+                If(Empty(AllTrim(oModelZA1:GetValue("ZA1_CONSUL"))), "2", "3")))
         EndIf
     EndIf
 
@@ -260,7 +270,7 @@ Static Function CH_PREVALIDA(p_oModel)
         EndIf
         If oModelZA1 <> Nil
             // Analista troca o status do proprio chamado, menos reabrir chamado fechado (so admin).
-            If AllTrim(ZA1->ZA1_STATUS) == "4" .And. AllTrim(oModelZA1:GetValue("ZA1_STATUS")) <> "4"
+            If AllTrim(ZA1->ZA1_STATUS) == "6" .And. AllTrim(oModelZA1:GetValue("ZA1_STATUS")) <> "6"
                 p_oModel:SetErrorMessage("ZA1MASTER", "ZA1_STATUS", "ZA1", "ZA1_STATUS", "CNSA001", "Somente administradores podem reabrir chamado fechado.")
                 Return .F.
             EndIf
@@ -294,29 +304,43 @@ Static Function CH_PREVALIDA(p_oModel)
 
         // Fechado (em disco) so aceita alteracao que o reabra; fechar um chamado aberto e permitido.
         // Excecao: troca de status pedida pelo admin no portal (lCnsaAlterandoStatus).
-        If oModelZA1 <> Nil .And. AllTrim(ZA1->ZA1_STATUS) == "4" .And. ;
-            AllTrim(oModelZA1:GetValue("ZA1_STATUS")) == "4" .And. ;
+        If oModelZA1 <> Nil .And. AllTrim(ZA1->ZA1_STATUS) == "6" .And. ;
+            AllTrim(oModelZA1:GetValue("ZA1_STATUS")) == "6" .And. ;
             !(Type("lCnsaAlterandoStatus") == "L" .And. lCnsaAlterandoStatus)
             p_oModel:SetErrorMessage("ZA1MASTER", "ZA1_STATUS", "ZA1", "ZA1_STATUS", "CNSA001", "Chamado fechado nao pode ser alterado.")
             Return .F.
         EndIf
 
-        // Nenhum status volta para Aberto (so Incompleto -> Aberto); Aberto com consultor vira Pendente Apia.
-        If oModelZA1 <> Nil .And. AllTrim(oModelZA1:GetValue("ZA1_STATUS")) == "1"
-            If !(AllTrim(ZA1->ZA1_STATUS) $ "1|5")
-                p_oModel:SetErrorMessage("ZA1MASTER", "ZA1_STATUS", "ZA1", "ZA1_STATUS", "CNSA001", "Chamado que ja saiu de Aberto nao pode voltar para Aberto.")
-                Return .F.
-            ElseIf !Empty(AllTrim(oModelZA1:GetValue("ZA1_CONSUL")))
+        If oModelZA1 <> Nil
+            // Tirar o tecnico: so sem interacao (ZA2) e sem OS; volta a Sem Resp. (2).
+            If Empty(AllTrim(oModelZA1:GetValue("ZA1_CONSUL"))) .And. !Empty(AllTrim(ZA1->ZA1_CONSUL))
+                aAtiv := CH_CONSULTA("ATIVIDADE", AllTrim(ZA1->ZA1_IDCH))
+                If aAtiv[1] .Or. aAtiv[2]
+                    p_oModel:SetErrorMessage("ZA1MASTER", "ZA1_CONSUL", "ZA1", "ZA1_CONSUL", "CNSA001", "Chamado com interacao ou OS nao pode ficar sem tecnico.")
+                    Return .F.
+                EndIf
                 oModelZA1:LoadValue("ZA1_STATUS", "2")
             EndIf
-        EndIf
 
-        // Sem tecnico o status nao muda (Incompleto -> Aberto ao ganhar cliente pode).
-        If oModelZA1 <> Nil .And. Empty(AllTrim(oModelZA1:GetValue("ZA1_CONSUL"))) .And. ;
-                AllTrim(oModelZA1:GetValue("ZA1_STATUS")) <> AllTrim(ZA1->ZA1_STATUS) .And. ;
-                !(AllTrim(ZA1->ZA1_STATUS) == "5" .And. AllTrim(oModelZA1:GetValue("ZA1_STATUS")) == "1")
-            p_oModel:SetErrorMessage("ZA1MASTER", "ZA1_STATUS", "ZA1", "ZA1_STATUS", "CNSA001", "Defina o tecnico antes de alterar o status do chamado.")
-            Return .F.
+            // Sem Resp. (ou Incompleto que ganhou cliente) com tecnico vira Assumido.
+            If !Empty(AllTrim(oModelZA1:GetValue("ZA1_CONSUL"))) .And. AllTrim(oModelZA1:GetValue("ZA1_STATUS")) $ "1|2" .And. ;
+                    !Empty(AllTrim(oModelZA1:GetValue("ZA1_CLIENT")))
+                oModelZA1:LoadValue("ZA1_STATUS", "3")
+            EndIf
+
+            // Sem tecnico o status fica Incompleto/Sem Resp. (nao vai pra Assumido/pendente/fechado).
+            If Empty(AllTrim(oModelZA1:GetValue("ZA1_CONSUL"))) .And. !(AllTrim(oModelZA1:GetValue("ZA1_STATUS")) $ "1|2") .And. ;
+                    AllTrim(oModelZA1:GetValue("ZA1_STATUS")) <> AllTrim(ZA1->ZA1_STATUS)
+                p_oModel:SetErrorMessage("ZA1MASTER", "ZA1_STATUS", "ZA1", "ZA1_STATUS", "CNSA001", "Defina o tecnico antes de alterar o status do chamado.")
+                Return .F.
+            EndIf
+
+            // Pendente Apia so depois de assumido e com interacao (ZA2). A OS confirmada troca direto (CNSA002).
+            If AllTrim(oModelZA1:GetValue("ZA1_STATUS")) == "4" .And. AllTrim(ZA1->ZA1_STATUS) <> "4" .And. ;
+                    !CH_CONSULTA("ATIVIDADE", AllTrim(ZA1->ZA1_IDCH))[1]
+                p_oModel:SetErrorMessage("ZA1MASTER", "ZA1_STATUS", "ZA1", "ZA1_STATUS", "CNSA001", "Pendente Apia so depois de assumido e com interacao no chamado.")
+                Return .F.
+            EndIf
         EndIf
 
         If Type("lCnsaAssumindo") == "L" .And. lCnsaAssumindo .And. oModelZA1 <> Nil
@@ -326,12 +350,12 @@ Static Function CH_PREVALIDA(p_oModel)
                 Return .F.
             EndIf
 
-            If cAssumirStatusAnt == "4"
+            If cAssumirStatusAnt == "6"
                 p_oModel:SetErrorMessage("ZA1MASTER", "ZA1_STATUS", "ZA1", "ZA1_STATUS", "CNSA001", "Chamado fechado nao pode ser assumido.")
                 Return .F.
             EndIf
 
-            If cAssumirStatusAnt == "2" .Or. cAssumirStatusAnt == "3"
+            If cAssumirStatusAnt == "4" .Or. cAssumirStatusAnt == "5"
                 p_oModel:SetErrorMessage("ZA1MASTER", "ZA1_STATUS", "ZA1", "ZA1_STATUS", "CNSA001", "Chamado pendente nao pode ser assumido.")
                 Return .F.
             EndIf
@@ -367,9 +391,6 @@ Static Function CH_PREVALIDA(p_oModel)
     If Type("cAssuntoAnterior") <> "C"
         Public cAssuntoAnterior := ""
     EndIf
-    If Type("cTipoAnterior") <> "C"
-        Public cTipoAnterior    := ""
-    EndIf
     If Type("cProjAnterior") <> "C"
         Public cProjAnterior    := ""
     EndIf
@@ -384,7 +405,6 @@ Static Function CH_PREVALIDA(p_oModel)
         cConsulAnterior  := AllTrim(ZA1->ZA1_CONSUL)
         cStatusAnteriorAlt := AllTrim(ZA1->ZA1_STATUS)
         cAssuntoAnterior := AllTrim(ZA1->ZA1_ASSUNT)
-        cTipoAnterior    := AllTrim(ZA1->ZA1_TIPO)
         cProjAnterior    := AllTrim(ZA1->ZA1_PROJ)
         cTarefaAnterior  := AllTrim(ZA1->ZA1_TAREFA)
         cDataAnterior    := If(ValType(ZA1->ZA1_DATA) == "D", DToC(ZA1->ZA1_DATA), AllTrim(ZA1->ZA1_DATA))
@@ -419,7 +439,6 @@ Static Function CH_POSGRAVACAO(p_oModel)
     Local cHoraFim    := ""
     Local cEmailCli   := ""
     Local cStatusNovo := ""
-    Local cTipoNovo   := ""
     Local cProjNovo   := ""
     Local cTarefaNovo := ""
     Local cDataNovo   := ""
@@ -450,7 +469,6 @@ Static Function CH_POSGRAVACAO(p_oModel)
         cAssunto    := AllTrim(p_oModel:GetValue("ZA1MASTER", "ZA1_ASSUNT"))
         cEmailCli   := AllTrim(p_oModel:GetValue("ZA1MASTER", "ZA1_EMAIL"))
         cStatusNovo := AllTrim(p_oModel:GetValue("ZA1MASTER", "ZA1_STATUS"))
-        cTipoNovo   := AllTrim(p_oModel:GetValue("ZA1MASTER", "ZA1_TIPO"))
         cProjNovo   := AllTrim(p_oModel:GetValue("ZA1MASTER", "ZA1_PROJ"))
         cTarefaNovo := AllTrim(p_oModel:GetValue("ZA1MASTER", "ZA1_TAREFA"))
         cDataNovo   := If(ValType(p_oModel:GetValue("ZA1MASTER", "ZA1_DATA")) == "D", ;
@@ -466,9 +484,6 @@ Static Function CH_POSGRAVACAO(p_oModel)
         EndIf
         If Type("cAssuntoAnterior") == "C" .And. cAssuntoAnterior <> cAssunto
             AAdd(aMudancas, {"Assunto", cAssuntoAnterior, cAssunto})
-        EndIf
-        If Type("cTipoAnterior") == "C" .And. cTipoAnterior <> cTipoNovo
-            AAdd(aMudancas, {"Tipo", cTipoAnterior, cTipoNovo})
         EndIf
         If Type("cProjAnterior") == "C" .And. cProjAnterior <> cProjNovo
             AAdd(aMudancas, {"Projeto", cProjAnterior, cProjNovo})
@@ -621,6 +636,7 @@ Return nSeq
 Consultas usadas em mais de um lugar - uma opcao por Case.
   AGENDA (nCham, cDataPadrao)  -> {cData, cHmini, cHmfim} da agenda (SZ6) do chamado
   TAREFA (cProjeto, cTarefa)   -> descricao da tarefa (AF9), mesma regra do OS_NOMETAREFA (CNSA002)
+  ATIVIDADE (cIdCh)            -> {tem interacao (ZA2), tem OS (SZ1)} do chamado
 /*/
 Static Function CH_CONSULTA(cTipo, x1, x2)
     Local xRet     := Nil
@@ -631,6 +647,20 @@ Static Function CH_CONSULTA(cTipo, x1, x2)
     Local cRevisa  := ""
 
     Do Case
+    Case cTipo == "ATIVIDADE"
+        // {tem interacao (ZA2), tem OS (SZ1 com Z1_IDCH)} do chamado x1.
+        xRet   := {CH_PROXZA2(x1) > 1, .F.}
+        cAlias := GetNextAlias()
+        BeginSql Alias cAlias
+            SELECT COUNT(*) QTD
+            FROM %Table:SZ1% SZ1
+            WHERE Z1_FILIAL = %xFilial:SZ1%
+              AND Z1_IDCH   = %Exp:x1%
+              AND %NotDel%
+        EndSql
+        xRet[2] := (cAlias)->QTD > 0
+        (cAlias)->(DbCloseArea())
+
     Case cTipo == "AGENDA"
         // Chamado sem numero: -1 (Val("") = 0 casaria com toda agenda sem chamado).
         nCham  := If(x1 > 0, x1, -1)
@@ -803,7 +833,6 @@ Visualizar/Incluir/Alterar: monta e ativa o model aqui e abre a View. Excluir: m
 User Function CH_TELA(nOper)
     Local lGrava     := nOper == MODEL_OPERATION_INSERT .Or. nOper == MODEL_OPERATION_UPDATE
     Local lGravou    := .F.
-    Local lNumerou   := .F.
     Local aTela      := {.F., .F.}
     Local oModel     := Nil
     Local aCpos      := {}
@@ -916,16 +945,10 @@ User Function CH_TELA(nOper)
     // A tela abre DENTRO do CH_MONTARMODEL (bTela): fora dele o FWInitCpo dava "owner private environment not found".
     oModel := CH_MONTARMODEL(nOper, {|oMdl| aTela := CH_ABRIRTELA(oMdl, nOper)})
     lGravou  := aTela[1] .And. lGrava
-    lNumerou := aTela[2]
     // Fecha o model desta tela: senao ele fica ativo (FWModelActive) depois que a tela fechou.
     oModel:DeActivate()
-    If lNumerou
-        If lGravou
-            ConfirmSX8()
-        Else
-            RollBackSX8()
-        EndIf
-    EndIf
+    // Numero do chamado (CH_PREVALIDA): solta a trava, gravando ou nao.
+    U_CNSOUTL("PROXCHOK")
 
     // Incluir gravado: mesma escolha do portal, tecnico (designacao) e cliente ("Chamado Aberto").
     If lGravou .And. nOper == MODEL_OPERATION_INSERT
@@ -944,20 +967,12 @@ Return
 Abre a View do chamado com o model ja ativo (chamada de dentro do CH_MONTARMODEL, ver bTela).
 @param  oModel     Model ativo
 @param  nOper      MODEL_OPERATION_*
-@return aRet       {lConfirmou (FWExecView devolveu 0), lNumerou (numerou o ZA1_IDCH aqui)}
+@return aRet       {lConfirmou (FWExecView devolveu 0)}
 /*/
 Static Function CH_ABRIRTELA(oModel, nOper)
-    Local lNumerou := .F.
-
-    // O dicionario nao inicializa ZA1_IDCH: sem isto o chamado gravava sem ID.
-    If nOper == MODEL_OPERATION_INSERT .And. Empty(oModel:GetValue("ZA1MASTER", "ZA1_IDCH"))
-        oModel:GetModel("ZA1MASTER"):LoadValue("ZA1_IDCH", GetSxeNum("ZA1", "ZA1_IDCH"))
-        lNumerou := .T.
-    EndIf
-
     // Model desta tela como ativo (o ViewDef usa o ativo).
     FWModelActive(oModel)
-Return {FWExecView("Registro de Chamados", "apia.cnsa001.u_cns001", nOper, , {|| .T.}, NIL, NIL, NIL, NIL, NIL, NIL, oModel) == 0, lNumerou}
+Return {FWExecView("Registro de Chamados", "apia.cnsa001.u_cns001", nOper, , {|| .T.}, NIL, NIL, NIL, NIL, NIL, NIL, oModel) == 0}
 
 /*/{Protheus.doc} GETIDGRID
 Proxima sequencia do grid ZA2DETAIL. Chamada pelo dicionario: nao mudar o nome.
@@ -999,11 +1014,12 @@ Exibe a legenda de cores/status do chamado (BrwLegenda).
 User Function CNSA_LEG()
     BrwLegenda("Legenda de Status", "Status do Chamado", ;
         { ;
-            { "BR_AZUL",      "Aberto"        }, ;
+            { "BR_CINZA",     "Incompleto"    }, ;
+            { "BR_LARANJA",   "Sem Resp."     }, ;
+            { "BR_AZUL",      "Assumido"      }, ;
             { "BR_AMARELO",   "Pendente Apia" }, ;
             { "BR_PINK",      "Pendente Cli." }, ;
-            { "BR_VERDE",     "Fechado"       }, ;
-            { "BR_CINZA",     "Incompleto"    }  ;
+            { "BR_VERDE",     "Fechado"       }  ;
         })
 Return
 
@@ -1061,7 +1077,7 @@ User Function CNSA_INTERAGIR()
         Return
     EndIf
 
-    If cStatus == "4"
+    If cStatus == "6"
         MsgAlert("Chamado fechado nao pode receber interacoes.", "Interagir")
         Return
     EndIf
@@ -1413,7 +1429,12 @@ Static Function CH_NUCLEOINCLUIR(cAssunto, cDtAbertura, cTipo, cCodCliente, cLoj
             cDtAbertura := StrTran(cDtAbertura, "-", "")
         EndIf
 
-        cIdCh := GetSxeNum("ZA1", "ZA1_IDCH")
+        // Maior + 1 (acompanha o legado) com trava ate gravar.
+        cIdCh := U_CNSOUTL("PROXCH")
+        If Empty(cIdCh)
+            ErrorBlock(bErro)
+            Return {409, CH_ERRO("Numeracao de chamado ocupada. Tente novamente."), ""}
+        EndIf
 
         Public lCnsaViaRest          := .T.
         Public lCnsaIncluirIncompleto := !lExigirCompletos
@@ -1430,8 +1451,7 @@ Static Function CH_NUCLEOINCLUIR(cAssunto, cDtAbertura, cTipo, cCodCliente, cLoj
         oModelZA1:LoadValue("ZA1_DATA",   STOD(cDtAbertura))
         // Sem cliente nasce Incompleto (5).
         // Sem cliente = Incompleto; com tecnico = Pendente Apia; Aberto so sem tecnico.
-        oModelZA1:LoadValue("ZA1_STATUS", If(Empty(cCodCliente), "5", If(Empty(cCodConsultor), "1", "2")))
-        oModelZA1:LoadValue("ZA1_TIPO",   cTipo)
+        oModelZA1:LoadValue("ZA1_STATUS", If(Empty(cCodCliente), "1", If(Empty(cCodConsultor), "2", "3")))
 
         // Cliente antes do gatilho CNSA_CLIENTE (o REST nao dispara SX7: chamado explicito).
         oModelZA1:LoadValue("ZA1_CLIENT", cCodCliente)
@@ -1469,14 +1489,13 @@ Static Function CH_NUCLEOINCLUIR(cAssunto, cDtAbertura, cTipo, cCodCliente, cLoj
         oModel:DeActivate(lOk)
         CH_LIMPAFLAGS()
 
+        U_CNSOUTL("PROXCHOK")
         If lOk
-            ConfirmSX8()
             oJson['sucesso']  := .T.
             oJson['idCh']     := cIdCh
             oJson['mensagem'] := "Chamado incluido com sucesso."
             aRet := {200, oJson:ToJson(), cIdCh}
         Else
-            RollBackSX8()
             aRet := {400, CH_ERRO(CH_MSGMODEL(oErroModel, "Falha ao incluir o chamado.")), ""}
         EndIf
 
@@ -1487,15 +1506,14 @@ Static Function CH_NUCLEOINCLUIR(cAssunto, cDtAbertura, cTipo, cCodCliente, cLoj
         EndIf
         // Erro depois do commit (ex.: AfterTTS) com o chamado ja gravado: confirma o numero (devolver
         // repetiria o ZA1_IDCH) e responde sucesso - 500 faria o usuario incluir de novo (duplicado).
+        U_CNSOUTL("PROXCHOK")
         If lOk .Or. (!Empty(cIdCh) .And. CH_ACHARZA1(cIdCh))
-            ConfirmSX8()
             ConOut("CH_NUCLEOINCLUIR: chamado " + cIdCh + " gravado, erro depois do commit: " + cErroBlk)
             oJson['sucesso']  := .T.
             oJson['idCh']     := cIdCh
             oJson['mensagem'] := "Chamado incluido com sucesso."
             aRet := {200, oJson:ToJson(), cIdCh}
         Else
-            RollBackSX8()
             aRet := {500, CH_ERRO("Erro ao incluir o chamado: " + If(Empty(cErroBlk), "sem descricao", cErroBlk)), ""}
         EndIf
     End Sequence
@@ -1618,9 +1636,6 @@ Static Function CH_NUCLEOALTERAR(cIdCh, cAssunto, cDtAbertura, cTipo, cCodClient
         If !Empty(cDtAbertura)
             oModelZA1:LoadValue("ZA1_DATA", STOD(StrTran(cDtAbertura, "-", "")))
         EndIf
-        If !Empty(cTipo)
-            oModelZA1:LoadValue("ZA1_TIPO", cTipo)
-        EndIf
 
         If lLimparCliente
             oModelZA1:LoadValue("ZA1_CLIENT", "")
@@ -1631,9 +1646,9 @@ Static Function CH_NUCLEOALTERAR(cIdCh, cAssunto, cDtAbertura, cTipo, cCodClient
             oModelZA1:LoadValue("ZA1_LOJA",   If(Empty(cLojaCliente), "01", cLojaCliente))
             U_CNSA_CLIENTE()
 
-            // Incompleto que ganha cliente volta a Aberto.
-            If cStatusAtual == "5"
-                oModelZA1:LoadValue("ZA1_STATUS", "1")
+            // Incompleto que ganha cliente vira Sem Resp. (CH_PREVALIDA passa a Assumido se tiver tecnico).
+            If cStatusAtual == "1"
+                oModelZA1:LoadValue("ZA1_STATUS", "2")
             EndIf
         EndIf
 
@@ -1662,7 +1677,7 @@ Static Function CH_NUCLEOALTERAR(cIdCh, cAssunto, cDtAbertura, cTipo, cCodClient
             oModelZA1:LoadValue("ZA1_ANOT", SubStr(cDescricao, 1, TamSX3("ZA1_ANOT")[1]))
         EndIf
 
-        // Troca explicita de status (admin) - depois do ajuste 5->1, pra prevalecer.
+        // Troca explicita de status (admin) - depois do ajuste 1->2, pra prevalecer.
         If !Empty(cStatus)
             oModelZA1:LoadValue("ZA1_STATUS", cStatus)
         EndIf
@@ -1771,7 +1786,7 @@ Static Function CH_NUCLEOASSUMIR(cIdCh, lNotificarCliente, lNotificarTecnico)
         oModel := CH_MONTARMODEL(MODEL_OPERATION_UPDATE)
 
         oModel:GetModel("ZA1MASTER"):LoadValue("ZA1_CONSUL", cConsultorSessao)
-        oModel:GetModel("ZA1MASTER"):LoadValue("ZA1_STATUS", "2")
+        oModel:GetModel("ZA1MASTER"):LoadValue("ZA1_STATUS", "3")
         U_CNSA_TECNICO()
 
         lOk := oModel:VldData() .And. oModel:CommitData()
@@ -2024,6 +2039,22 @@ Static Function CH_DATAISOZA1(cData)
 
 Return ""
 
+/*/{Protheus.doc} CH_APIPROXIMO
+GET /CNSACHAMADOSPROXIMO - previa do numero do proximo chamado (Incluir do portal). Nao reserva: o numero
+de verdade sai na gravacao e pode ser outro se alguem gravar antes.
+/*/
+@Get(endpoint="/CNSACHAMADOSPROXIMO")
+User Function CH_APIPROXIMO() As Logical
+    Local oJson := JsonObject():New()
+
+    oRest:setKeyHeaderResponse("Content-Type", "application/json")
+    If U_CNSSERVICO()
+        Return oRest:setStatusResponse(403, CH_ERRO("Usuario sem acesso a este recurso."))
+    EndIf
+    oJson["idCh"] := U_CNSOUTL("PROXCH")
+    U_CNSOUTL("PROXCHOK")
+Return oRest:setStatusResponse(200, oJson:ToJson())
+
 /*/{Protheus.doc} CH_APICHAMADOS
 GET /CNSACHAMADOS - lista paginada (mais recente primeiro). Filtros: idCh, texto (busca livre),
 tecnico, cliente e periodo; status e "meus chamados" ficam no portal.
@@ -2069,6 +2100,9 @@ User Function CH_APICHAMADOS() As Logical
     Local cFCli      := ""
     Local dFDataDe   := CToD("")
     Local dFDataAte  := CToD("")
+    // Botoes da lista (portal): visao semResp / todos / meus / fechados; vazio = nao filtra.
+    Local cVisao     := ""
+    Local cMeuTec    := ""
     Local aRet       := {500, CH_ERRO("Falha ao listar os chamados.")}
     Local bErro      := Nil
 
@@ -2098,6 +2132,8 @@ User Function CH_APICHAMADOS() As Logical
         cFCli     := AllTrim(CH_LERJSONTXT(jQuery, "cliente"))
         dFDataDe  := SToD(StrTran(AllTrim(CH_LERJSONTXT(jQuery, "dataDe")), "-", ""))
         dFDataAte := SToD(StrTran(AllTrim(CH_LERJSONTXT(jQuery, "dataAte")), "-", ""))
+        cVisao    := AllTrim(CH_LERJSONTXT(jQuery, "visao"))
+        cMeuTec   := AllTrim(Posicione("AA1", 4, xFilial("AA1") + __cUserId, "AA1_CODTEC"))
 
         dbSelectArea("ZA1")
         ZA1->(DbSetOrder(1))
@@ -2113,7 +2149,13 @@ User Function CH_APICHAMADOS() As Logical
                 lIncluirLinha := (Empty(cFTec) .Or. AllTrim(ZA1->ZA1_CONSUL) == cFTec) .And. ;
                     (Empty(cFCli) .Or. AllTrim(ZA1->ZA1_CLIENT) == cFCli) .And. ;
                     (Empty(dFDataDe) .Or. ZA1->ZA1_DATA >= dFDataDe) .And. ;
-                    (Empty(dFDataAte) .Or. ZA1->ZA1_DATA <= dFDataAte)
+                    (Empty(dFDataAte) .Or. ZA1->ZA1_DATA <= dFDataAte) .And. ;
+                    ( Empty(cVisao) .Or. ;
+                      (cVisao == "fechados" .And. AllTrim(ZA1->ZA1_STATUS) == "6") .Or. ;
+                      (cVisao != "fechados" .And. AllTrim(ZA1->ZA1_STATUS) != "6" .And. ;
+                       (cVisao == "todos" .Or. ;
+                        (cVisao == "semResp" .And. Empty(AllTrim(ZA1->ZA1_CONSUL))) .Or. ;
+                        (cVisao == "meus" .And. AllTrim(ZA1->ZA1_CONSUL) == cMeuTec))) )
 
                 If lIncluirLinha .And. !Empty(cTextoParam)
                     cCodConsul := AllTrim(ZA1->ZA1_CONSUL)
@@ -2136,7 +2178,7 @@ User Function CH_APICHAMADOS() As Logical
                     AllTrim(ZA1->ZA1_CONSUL), ;
                     AllTrim(ZA1->ZA1_CLIENT), ;
                     AllTrim(ZA1->ZA1_LOJA), ;
-                    AllTrim(ZA1->ZA1_TIPO), ;
+                    "", ;
                     AllTrim(ZA1->ZA1_PROJ), ;
                     AllTrim(ZA1->ZA1_TAREFA), ;
                     AllTrim(ZA1->ZA1_EMAIL), ;
@@ -2502,7 +2544,7 @@ Static Function CH_INCLUIRINTERACAO(cIdCh, cTexto, lNotificarCliente, cOs, lNoti
     EndIf
 
     // Mesmas travas da tela classica (CNSA_INTERAGIR)
-    If AllTrim(ZA1->ZA1_STATUS) == "4"
+    If AllTrim(ZA1->ZA1_STATUS) == "6"
         Return {400, CH_ERRO("Chamado fechado nao pode receber interacoes.")}
     EndIf
     If Empty(AllTrim(ZA1->ZA1_CONSUL))
@@ -2615,7 +2657,7 @@ Static Function CH_NUCLEOEXCLUIRINTERACAO(cIdCh, cSeq, lNotificarCliente, lNotif
         Return {404, "Chamado nao encontrado."}
     EndIf
 
-    If AllTrim(ZA1->ZA1_STATUS) == "4"
+    If AllTrim(ZA1->ZA1_STATUS) == "6"
         Return {400, "Chamado fechado nao pode ter interacoes excluidas."}
     EndIf
 
@@ -2793,7 +2835,7 @@ Static Function CH_LERJSONTXT(jDados, cCampo)
 Return U_CNSOUTL("UTF8", xVal)
 
 /*/{Protheus.doc} CH_JOBFECHA30
-Schedule: fecha (status 4) chamado aberto (1) sem alteracao (ZA1_MOD) ha 30 dias ou mais.
+Schedule: fecha (status 6) todo chamado nao fechado sem alteracao (ZA1_MOD) ha 30 dias ou mais.
 /*/
 User Function CH_JOBFECHA30()
     Local cErroBlk := ""  // descricao do erro (o objeto do Recover pode vir sem texto)
@@ -2818,7 +2860,7 @@ User Function CH_JOBFECHA30()
             SELECT ZA1.R_E_C_N_O_ RECNO
             FROM %Table:ZA1% ZA1
             WHERE ZA1.ZA1_FILIAL = %xFilial:ZA1%
-              AND ZA1.ZA1_STATUS = '1'
+              AND ZA1.ZA1_STATUS <> '6'
               AND ZA1.ZA1_MOD < %Exp:dLimite%
               AND ZA1.%NotDel%
         EndSql
@@ -2827,7 +2869,7 @@ User Function CH_JOBFECHA30()
             ZA1->(DbGoTo((cAlias)->RECNO))
 
             RecLock("ZA1", .F.)
-                ZA1->ZA1_STATUS := "4"
+                ZA1->ZA1_STATUS := "6"
                 ZA1->ZA1_MOD    := Date()
             ZA1->(MsUnlock())
 
@@ -3000,18 +3042,19 @@ Return cHtml
 /*/{Protheus.doc} CH_STATUSLABEL
 Traduz o codigo de status (ZA1_STATUS) pro rotulo exibido na legenda da
 tela classica (ver AddLegend no BrowseDef).
-@param  cStatus   Codigo do status (1 a 5)
+@param  cStatus   Codigo do status (1 a 6)
 @return cLabel    Rotulo do status, ou o proprio codigo se desconhecido
 /*/
 Static Function CH_STATUSLABEL(cStatus)
     Local cLabel := cStatus
 
     Do Case
-        Case cStatus == "1" ; cLabel := "Aberto"
-        Case cStatus == "2" ; cLabel := "Pendente Apia"
-        Case cStatus == "3" ; cLabel := "Pendente Cliente"
-        Case cStatus == "4" ; cLabel := "Fechado"
-        Case cStatus == "5" ; cLabel := "Incompleto"
+        Case cStatus == "1" ; cLabel := "Incompleto"
+        Case cStatus == "2" ; cLabel := "Sem Responsavel"
+        Case cStatus == "3" ; cLabel := "Assumido"
+        Case cStatus == "4" ; cLabel := "Pendente Apia"
+        Case cStatus == "5" ; cLabel := "Pendente Cliente"
+        Case cStatus == "6" ; cLabel := "Fechado"
     EndCase
 
 Return cLabel

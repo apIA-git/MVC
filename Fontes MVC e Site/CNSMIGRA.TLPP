@@ -1,0 +1,310 @@
+#Include "Totvs.ch"
+#include "tlpp-core.th"
+#include "tlpp-rest.th"
+
+// CNSMIGRA - Migracao do helpdesk legado (MySQL) para ZA1/ZA2. Henrique, 12/2026.
+// Recebe o conteudo de chamados_novos.csv e anotacoes_novas.csv (SQLs 3a/3b de migracao_helpdesk.sql).
+// Chamado entra com o numero do legado (ou o proximo, se ja usado); o id legado fica em ZA1_MAILID ("LEGADO-<id>").
+// Descricao do legado: comeco no ZA1_ANOT (200) e inteira na interacao 001; anotacoes seguem da 002.
+// Recarga semanal: chamado ja carregado e atualizado e so as anotacoes novas entram (mesma data+hora+texto = ja tem).
+
+/*/{Protheus.doc} CNSMIGRA
+POST /CNSMIGRA - So administrador (RespMan).
+  {"chamados": "<csv>", "anotacoes": "<csv>"} -> importa; JSON {sucesso, chamados, pulados, anotacoes, log[]}
+@return lOk
+/*/
+@Post(endpoint="/CNSMIGRA")
+User Function CNSMIGRA() As Logical
+
+    Local oCorpo   := JsonObject():New()
+    Local oResp    := JsonObject():New()
+    Local cErroBlk := ""
+    Local bErro    := Nil
+    Local aRet     := {}
+
+    oRest:setKeyHeaderResponse("Content-Type", "application/json")
+
+    If U_CNSSERVICO() .Or. AllTrim(Posicione("AA1", 4, xFilial("AA1") + __cUserId, "AA1_RSPMNT")) != "1"
+        oResp["erro"] := "Somente o administrador pode rodar a migracao."
+        Return oRest:setStatusResponse(403, oResp:ToJson())
+    EndIf
+
+    oCorpo:FromJson(oRest:getBodyRequest())
+    If ValType(oCorpo["chamados"]) != "C" .Or. ValType(oCorpo["anotacoes"]) != "C"
+        oResp["erro"] := "Envie os campos chamados e anotacoes com o conteudo dos CSVs."
+        Return oRest:setStatusResponse(400, oResp:ToJson())
+    EndIf
+
+    bErro := ErrorBlock({|e| cErroBlk := cValToChar(e:Description), Break(e)})
+    Begin Sequence
+        aRet := MG("IMPORTAR", oCorpo["chamados"], oCorpo["anotacoes"])
+    Recover
+        ErrorBlock(bErro)
+        oResp["erro"] := "Falha na migracao: " + cErroBlk
+        Return oRest:setStatusResponse(500, oResp:ToJson())
+    End Sequence
+    ErrorBlock(bErro)
+
+    oResp["sucesso"]   := .T.
+    oResp["chamados"]  := aRet[1]
+    oResp["pulados"]   := aRet[2]
+    oResp["anotacoes"] := aRet[3]
+    oResp["log"]       := aRet[4]
+
+Return oRest:setStatusResponse(200, oResp:ToJson())
+
+/*/{Protheus.doc} MG
+Migracao - uma opcao por Case.
+  IMPORTAR (cCsvChamados, cCsvAnotacoes) -> {nChamados, nPulados, nAnotacoes, aLog}
+  LER      (cConteudoCsv)                -> linhas do CSV (sem cabecalho), cada uma um array de campos
+  TXT      (cTexto)                      -> desfaz marcadores do SQL e UTF-8 -> CP1252
+  LEGADO   (cMailId)                     -> ZA1_IDCH ja gravado para o id legado (vazio se nao migrado)
+  CAMPOS   (aLinha)                      -> grava os campos do legado no ZA1 travado
+  RESUMO   (cDescricaoCsv)               -> comeco da descricao em texto puro, no tamanho do ZA1_ANOT
+  CHAVES   (cIdCh)                       -> anotacoes ja gravadas do chamado (recarga sem duplicar)
+/*/
+Static Function MG(cOp, x1, x2)
+
+    Local xRet     := Nil
+    Local aCh      := {}
+    Local aAn      := {}
+    Local aL       := {}
+    Local aLog     := {}
+    Local oMapa    := Nil
+    Local oNovo    := Nil
+    Local oSeq     := Nil
+    Local cLeg     := ""
+    Local cMail    := ""
+    Local cIdNovo  := ""
+    Local cTxt     := ""
+    Local cAlias   := ""
+    Local nI       := 0
+    Local nJ       := 0
+    Local nCh      := 0
+    Local nPulo    := 0
+    Local nAn      := 0
+    Local aLinhas  := {}
+    Local oChave   := Nil
+
+    Do Case
+    Case cOp == "IMPORTAR"
+        aCh := MG("LER", x1)
+        aAn := MG("LER", x2)
+        oMapa := JsonObject():New()  // id legado -> ZA1_IDCH
+        oNovo := JsonObject():New()  // id legado -> .T. gravado agora / .F. ja existia (recarga)
+        oSeq  := JsonObject():New()  // proxima ZA2_IDGRID por chamado
+        oChave := JsonObject():New() // anotacoes ja gravadas do chamado (data+hora+texto)
+
+        // 1) Chamados: ID_LEGADO;ASSUNTO_TXT;A1_COD;A1_LOJA;CONSUL;DATA;STATUS;PROJ;TAREFA;CH_CLIENTE;CH_TOTVS;DESCRI_TXT
+        For nI := 1 To Len(aCh)
+            aL := aCh[nI]
+            If Len(aL) < 12
+                AAdd(aLog, "Chamado linha " + cValToChar(nI + 1) + ": colunas faltando, pulado.")
+                Loop
+            EndIf
+            cLeg  := aL[1]
+            cMail := "LEGADO-" + cLeg
+            cIdNovo := MG("LEGADO", cMail)
+            If !Empty(cIdNovo)
+                // Recarga: atualiza o chamado com o que mudou no legado.
+                ZA1->(DbSetOrder(1))
+                If ZA1->(DbSeek(xFilial("ZA1") + cIdNovo))
+                    RecLock("ZA1", .F.)
+                    MG("CAMPOS", aL)
+                    ZA1->(MsUnlock())
+                EndIf
+                oMapa[cLeg] := cIdNovo
+                oNovo[cLeg] := .F.
+                nPulo++
+                Loop
+            EndIf
+
+            // Numero do legado se estiver livre; senao o proximo (maior + 1). Trava ate gravar.
+            cTxt := U_CNSOUTL("PROXCH")
+            If Empty(cTxt)
+                AAdd(aLog, "Chamado legado " + cLeg + ": numeracao ocupada, pulado (rode de novo).")
+                Loop
+            EndIf
+            cIdNovo := StrZero(Val(cLeg), TamSX3("ZA1_IDCH")[1])
+            ZA1->(DbSetOrder(1))
+            If ZA1->(DbSeek(xFilial("ZA1") + cIdNovo))
+                AAdd(aLog, "Chamado legado " + cLeg + ": numero ja usado no Protheus, gravado como " + cTxt + ".")
+                cIdNovo := cTxt
+            EndIf
+            Begin Transaction
+                RecLock("ZA1", .T.)
+                ZA1->ZA1_FILIAL := xFilial("ZA1")
+                ZA1->ZA1_IDCH   := cIdNovo
+                ZA1->ZA1_MAILID := cMail
+                MG("CAMPOS", aL)
+                ZA1->(MsUnlock())
+                // Descricao inteira na interacao 001 (ZA1_ANOT e so 200), com o chamado do cliente na 1a linha.
+                If !Empty(aL[12]) .Or. !Empty(aL[10])
+                    RecLock("ZA2", .T.)
+                    ZA2->ZA2_FILIAL := xFilial("ZA2")
+                    ZA2->ZA2_IDCH   := cIdNovo
+                    ZA2->ZA2_IDGRID := "001"
+                    ZA2->ZA2_DATA   := STOD(aL[6])
+                    ZA2->ZA2_CONSUL := aL[5]
+                    ZA2->ZA2_DESCRI := If(Empty(aL[10]), "", "Chamado cliente: " + aL[10] + CRLF + CRLF) + MG("TXT", aL[12])
+                    ZA2->(MsUnlock())
+                    oSeq[cLeg] := 1
+                EndIf
+            End Transaction
+            U_CNSOUTL("PROXCHOK")
+
+            oMapa[cLeg] := cIdNovo
+            oNovo[cLeg] := .T.
+            nCh++
+            If Empty(aL[5])
+                AAdd(aLog, "Chamado legado " + cLeg + " -> " + cIdNovo + ": sem tecnico (Sem Resp.).")
+            EndIf
+            If Empty(aL[3])
+                AAdd(aLog, "Chamado legado " + cLeg + " -> " + cIdNovo + ": sem cliente, gravado Incompleto.")
+            EndIf
+        Next nI
+
+        // 2) Anotacoes: ID_LEGADO;SEQ;OS;DATA;HORA;CONSUL;NOME;DESCRI_TXT (ja vem na ordem da sequencia)
+        For nI := 1 To Len(aAn)
+            aL := aAn[nI]
+            If Len(aL) < 8
+                AAdd(aLog, "Anotacao linha " + cValToChar(nI + 1) + ": colunas faltando, pulada.")
+                Loop
+            EndIf
+            cLeg := aL[1]
+            If oMapa[cLeg] == Nil
+                AAdd(aLog, "Anotacao seq " + aL[2] + ": chamado legado " + cLeg + " nao esta nos chamados, pulada.")
+                Loop
+            EndIf
+            cTxt := MG("TXT", aL[8])
+            // Recarga: pula a anotacao que o chamado ja tem (mesma data, hora e texto).
+            If !oNovo[cLeg]
+                If oChave[cLeg] == Nil
+                    oChave[cLeg] := MG("CHAVES", oMapa[cLeg])
+                    oSeq[cLeg]   := oChave[cLeg]["_ULTIMA"]
+                EndIf
+                If oChave[cLeg][aL[4] + "|" + AllTrim(aL[5]) + "|" + Left(AllTrim(cTxt), 150)] != Nil
+                    Loop
+                EndIf
+            EndIf
+            oSeq[cLeg] := If(oSeq[cLeg] == Nil, 1, oSeq[cLeg] + 1)
+
+            Begin Transaction
+                RecLock("ZA2", .T.)
+                ZA2->ZA2_FILIAL := xFilial("ZA2")
+                ZA2->ZA2_IDCH   := oMapa[cLeg]
+                ZA2->ZA2_IDGRID := StrZero(oSeq[cLeg], 3)
+                ZA2->ZA2_OS     := aL[3]
+                ZA2->ZA2_DATA   := STOD(aL[4])
+                ZA2->ZA2_HORA   := SubStr(aL[5], 1, TamSX3("ZA2_HORA")[1])
+                ZA2->ZA2_CONSUL := aL[6]
+                ZA2->ZA2_DESCRI := cTxt
+                ZA2->(MsUnlock())
+            End Transaction
+            nAn++
+            If Empty(aL[6])
+                AAdd(aLog, "Anotacao do chamado " + oMapa[cLeg] + " seq " + aL[2] + ": tecnico '" + aL[7] + "' sem de-para.")
+            EndIf
+        Next nI
+
+        xRet := {nCh, nPulo, nAn, aLog}
+
+    Case cOp == "CAMPOS"
+        // Campos do chamado vindos do legado (ZA1 ja travado). x1 = linha do CSV.
+        ZA1->ZA1_ASSUNT := SubStr(MG("TXT", x1[2]), 1, TamSX3("ZA1_ASSUNT")[1])
+        ZA1->ZA1_CLIENT := x1[3]
+        ZA1->ZA1_LOJA   := x1[4]
+        // Codigo vazio: Posicione cairia no 1o registro (soft-seek).
+        ZA1->ZA1_NOME   := If(Empty(x1[3]), "", SubStr(Posicione("SA1", 1, xFilial("SA1") + x1[3] + x1[4], "A1_NREDUZ"), 1, TamSX3("ZA1_NOME")[1]))
+        ZA1->ZA1_CONSUL := x1[5]
+        ZA1->ZA1_NOMTEC := If(Empty(x1[5]), "", Posicione("AA1", 1, xFilial("AA1") + x1[5], "AA1_NOMTEC"))
+        ZA1->ZA1_DATA   := STOD(x1[6])
+        // Mesma regra do CNSA001: sem cliente = Incompleto (1); sem tecnico = Sem Resp. (2). Fechado (6) fica fechado.
+        ZA1->ZA1_STATUS := If(x1[7] == "6", "6", If(Empty(x1[3]), "1", If(Empty(x1[5]), "2", x1[7])))
+        ZA1->ZA1_PROJ   := x1[8]
+        ZA1->ZA1_TAREFA := x1[9]
+        // Descricao (ZA1_ANOT, Caractere 200): comeco do texto, sem HTML; o texto inteiro vai na interacao 001.
+        ZA1->ZA1_ANOT   := MG("RESUMO", x1[12])
+        ZA1->ZA1_MOD    := Date()
+
+    Case cOp == "RESUMO"
+        cTxt := MG("TXT", x1)
+        // E-mail em HTML: sem o <head> (o CSS viraria texto). So o comeco interessa (200) - corta antes de limpar.
+        nI := At("</HEAD>", Upper(cTxt))
+        If nI > 0
+            cTxt := SubStr(cTxt, nI + 7)
+        EndIf
+        cTxt := U_CNSOUTL("TEXTOPURO", Left(cTxt, 6000))
+        // Linhas em branco seguidas viram uma so.
+        While At(CRLF + CRLF + CRLF, cTxt) > 0
+            cTxt := StrTran(cTxt, CRLF + CRLF + CRLF, CRLF + CRLF)
+        EndDo
+        xRet := Left(cTxt, TamSX3("ZA1_ANOT")[1])
+
+    Case cOp == "CHAVES"
+        // Anotacoes ja gravadas do chamado x1: chave data|hora|texto (150) e "_ULTIMA" = maior ZA2_IDGRID.
+        xRet := JsonObject():New()
+        xRet["_ULTIMA"] := 0
+        cAlias := GetNextAlias()
+        BeginSql Alias cAlias
+            SELECT R_E_C_N_O_ RECNO
+            FROM %Table:ZA2% ZA2
+            WHERE ZA2_FILIAL = %xFilial:ZA2%
+              AND ZA2_IDCH   = %Exp:x1%
+              AND %NotDel%
+        EndSql
+        While !(cAlias)->(Eof())
+            ZA2->(DbGoTo((cAlias)->RECNO))
+            xRet[DToS(ZA2->ZA2_DATA) + "|" + AllTrim(ZA2->ZA2_HORA) + "|" + Left(AllTrim(ZA2->ZA2_DESCRI), 150)] := .T.
+            xRet["_ULTIMA"] := Max(xRet["_ULTIMA"], Val(ZA2->ZA2_IDGRID))
+            (cAlias)->(DbSkip())
+        EndDo
+        (cAlias)->(DbCloseArea())
+
+    Case cOp == "LER"
+        xRet := {}
+        aLinhas := StrTokArr2(StrTran(x1, Chr(13), ""), Chr(10), .F.)
+        For nI := 2 To Len(aLinhas)  // 1 = cabecalho
+            If Empty(aLinhas[nI])
+                Loop
+            EndIf
+            aL := StrTokArr2(aLinhas[nI], ";", .T.)
+            For nJ := 1 To Len(aL)
+                aL[nJ] := AllTrim(aL[nJ])
+                If Left(aL[nJ], 1) == '"' .And. Right(aL[nJ], 1) == '"'
+                    aL[nJ] := AllTrim(SubStr(aL[nJ], 2, Len(aL[nJ]) - 2))
+                EndIf
+                If aL[nJ] == "\N"  // NULL do HeidiSQL
+                    aL[nJ] := ""
+                EndIf
+            Next nJ
+            AAdd(xRet, aL)
+        Next nI
+
+    Case cOp == "TXT"
+        // SQL troca CR/LF/;/aspas por marcadores (MySQL antigo sem TO_BASE64): desfaz aqui.
+        cTxt := StrTran(StrTran(StrTran(StrTran(x1, "#CR#", Chr(13)), "#LF#", Chr(10)), "#PV#", ";"), "#AS#", '"')
+        xRet := DecodeUTF8(cTxt)
+        // Texto que nao e UTF-8 valido (ou ja convertido no corpo JSON) fica como veio.
+        If ValType(xRet) != "C" .Or. (Empty(xRet) .And. !Empty(cTxt))
+            xRet := cTxt
+        EndIf
+
+    Case cOp == "LEGADO"
+        xRet := ""
+        cAlias := GetNextAlias()
+        BeginSql Alias cAlias
+            SELECT ZA1_IDCH
+            FROM %Table:ZA1% ZA1
+            WHERE ZA1_FILIAL = %xFilial:ZA1%
+              AND ZA1_MAILID = %Exp:x1%
+              AND %NotDel%
+        EndSql
+        If !(cAlias)->(Eof())
+            xRet := (cAlias)->ZA1_IDCH
+        EndIf
+        (cAlias)->(DbCloseArea())
+
+    EndCase
+
+Return xRet
