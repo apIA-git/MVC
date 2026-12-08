@@ -91,13 +91,13 @@ CREATE TEMPORARY TABLE tmp_nome AS
 SELECT nome, MIN(responsavel_id) AS id
 FROM helpdesk.chamado_responsavel_os GROUP BY nome;
 
--- ids que entram: (tem anotacao com OS - qualquer data) OU (nao fechado E aberto a partir de 01/11/26)
+-- ids que entram: (tem OS nao cancelada E tem anotacao - qualquer data) OU (nao fechado E aberto a partir de 01/11/26)
 DROP TEMPORARY TABLE IF EXISTS tmp_ids;
 CREATE TEMPORARY TABLE tmp_ids (id INT PRIMARY KEY);
 INSERT IGNORE INTO tmp_ids
 SELECT DISTINCT o.chamado_id
 FROM helpdesk.chamado_responsavel_os o
-JOIN helpdesk.anotacoes a ON a.chamado_id = o.chamado_id AND a.data_anotacao = o.data_os
+JOIN helpdesk.anotacoes a ON a.chamado_id = o.chamado_id
 WHERE o.cancelada = 0;
 INSERT IGNORE INTO tmp_ids
 SELECT id FROM helpdesk.chamados
