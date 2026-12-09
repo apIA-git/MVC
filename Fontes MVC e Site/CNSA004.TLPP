@@ -298,7 +298,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
             EndIf
         EndIf
         If (nOper == MODEL_OPERATION_UPDATE .Or. nOper == MODEL_OPERATION_DELETE) .And. AP_SZ1(cOs)
-            cAntes := AllTrim(SZ1->Z1_APROVAD)
+            cAntes := AllTrim(SZ1->Z1_APRHIST)
         EndIf
 
         Do Case
@@ -353,6 +353,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
             ElseIf nOper == MODEL_OPERATION_UPDATE
                 // Edicao comum: aprovacao como esta no banco (outro pode ter mudado com a tela aberta).
                 aCampos := AP_ZERAR()
+                AAdd(aCampos, "Z1_APRHIST")
                 AAdd(aCampos, "Z1_APROVAD")
                 AAdd(aCampos, "Z1_APVTIPO")
                 AAdd(aCampos, "Z1_OSENVCL")
@@ -362,7 +363,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
                 // OS enviada e sem resposta com mudanca no que o cliente ve: o link morre (linha na SZA na
                 // fase GRV) e a OS volta a "a enviar".
                 cInval := AP_MUDOU(oSZ1)
-                If AllTrim(SZ1->Z1_APROVAD) == "N" .And. !Empty(SZ1->Z1_ENVDT) .And. !Empty(cInval)
+                If AllTrim(SZ1->Z1_APRHIST) == "N" .And. !Empty(SZ1->Z1_ENVDT) .And. !Empty(cInval)
                     oSZ1:LoadValue("Z1_ENVDT", AP_VAL("Z1_ENVDT", ""))
                     oSZ1:LoadValue("Z1_ENVHR", AP_VAL("Z1_ENVHR", ""))
                     oSZ1:LoadValue("Z1_OSENVCL", "N")
@@ -371,7 +372,9 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
                 EndIf
             EndIf
             If !Empty(aReg)
-                oSZ1:LoadValue("Z1_APROVAD", aReg[1])
+                oSZ1:LoadValue("Z1_APRHIST", aReg[1])
+                // Z1_APROVAD (legado): S so na aprovada; o fluxo fica no Z1_APRHIST.
+                oSZ1:LoadValue("Z1_APROVAD", If(AllTrim(aReg[1]) == "S", "S", "N"))
                 oSZ1:LoadValue("Z1_APVTIPO", AP_VAL("Z1_APVTIPO", aReg[2]))
                 // Aprovacao manual (legado): S na pre-aprovacao interna (M), N nas demais.
                 If SZ1->(FieldPos("Z1_APVMAN")) > 0
@@ -391,7 +394,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
             If AP_TXT(jDados, "reabriu") == "S"
                 aUsu := AP_USUARIO()
                 // Link invalidado (OS enviada que mudou): linha de reabertura (tipo vazio) com o motivo.
-                aSZA := {{"ZA_APROVAD", oSZ1:GetValue("Z1_APROVAD")}, ;
+                aSZA := {{"ZA_APRHIST", oSZ1:GetValue("Z1_APRHIST")}, ;
                     {"ZA_APVTIPO", If(Empty(cMotivo), oSZ1:GetValue("Z1_APVTIPO"), "")}, {"ZA_POR", aUsu[1]}, ;
                     {"ZA_EMAIL", aUsu[2]}, {"ZA_DTREC", dHoje}, {"ZA_HRREC", cAgora}}
                 If !Empty(cMotivo)
@@ -437,15 +440,15 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
         If cTrans == "PRE"
             aTaf  := AP_TAREFA(SZ1->Z1_PROJET, SZ1->Z1_REVISA, SZ1->Z1_TAREFA)
             cNovo := If(aTaf[2] == "VB", "A", "N")
-            aSZ1  := {{"Z1_APROVAD", cNovo}, {"Z1_APVTIPO", "M"}, ;
+            aSZ1  := {{"Z1_APRHIST", cNovo}, {"Z1_APVTIPO", "M"}, ;
                       {"Z1_APVDATA", ""}, {"Z1_APVHORA", ""}, {"Z1_APVIP", ""}}
-            aSZA  := {{"ZA_APROVAD", cNovo}, {"ZA_APVTIPO", "M"}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
+            aSZA  := {{"ZA_APRHIST", cNovo}, {"ZA_APVTIPO", "M"}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
                       {"ZA_DTREC", dHoje}, {"ZA_HRREC", cAgora}}
         Else
             cNovo := "R"
-            aSZ1  := {{"Z1_APROVAD", "R"}, {"Z1_APVTIPO", "M"}, {"Z1_APVDOR", aUsu[1]}, {"Z1_APVMAIL", aUsu[2]}, ;
+            aSZ1  := {{"Z1_APRHIST", "R"}, {"Z1_APVTIPO", "M"}, {"Z1_APVDOR", aUsu[1]}, {"Z1_APVMAIL", aUsu[2]}, ;
                       {"Z1_APVDATA", dHoje}, {"Z1_APVHORA", cAgora}, {"Z1_APVIP", ""}, {"Z1_APVOBS", cMotivo}}
-            aSZA  := {{"ZA_APROVAD", "R"}, {"ZA_APVTIPO", "M"}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
+            aSZA  := {{"ZA_APRHIST", "R"}, {"ZA_APVTIPO", "M"}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
                       {"ZA_DTREC", dHoje}, {"ZA_HRREC", cAgora}, {"ZA_DESCRI", cMotivo}}
         EndIf
         aRet := AP_GRAVAR(SZ1->Z1_OS, aSZ1, aSZA)
@@ -492,10 +495,10 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
             aUsu := {"Aprovacao automatica", ""}
         EndCase
         cNovo := If(cTrans == "APR", "S", "R")
-        aSZ1  := {{"Z1_APROVAD", cNovo}, {"Z1_APVTIPO", cOrigem}, {"Z1_APVDATA", dHoje}, {"Z1_APVHORA", cAgora}, ;
+        aSZ1  := {{"Z1_APRHIST", cNovo}, {"Z1_APVTIPO", cOrigem}, {"Z1_APVDATA", dHoje}, {"Z1_APVHORA", cAgora}, ;
                   {"Z1_APVIP", If(cOrigem == "W", AP_TXT(jDados, "ip"), "")}, {"Z1_APVMAIL", aUsu[2]}, ;
                   {"Z1_APVDOR", aUsu[1]}}
-        aSZA  := {{"ZA_APROVAD", cNovo}, {"ZA_APVTIPO", cOrigem}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
+        aSZA  := {{"ZA_APRHIST", cNovo}, {"ZA_APVTIPO", cOrigem}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
                   {"ZA_IP", If(cOrigem == "W", AP_TXT(jDados, "ip"), "")}, {"ZA_DTREC", dHoje}, {"ZA_HRREC", cAgora}}
         // Motivo da recusa (obrigatorio) ou observacao da aprovacao (opcional).
         If !Empty(cMotivo)
@@ -524,14 +527,14 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
             Return {.F., cErro, "", ""}
         EndIf
         aReg := U_CNSAPR("REG", {SZ1->Z1_PROJET, SZ1->Z1_REVISA, SZ1->Z1_TAREFA})
-        aSZ1 := {{"Z1_APROVAD", aReg[1]}, {"Z1_APVTIPO", aReg[2]}, {"Z1_OSENVCL", "N"}}
+        aSZ1 := {{"Z1_APRHIST", aReg[1]}, {"Z1_APVTIPO", aReg[2]}, {"Z1_OSENVCL", "N"}}
         aCampos := AP_ZERAR()
         For nI := 1 To Len(aCampos)
             AAdd(aSZ1, {aCampos[nI], ""})
         Next nI
         aUsu := AP_USUARIO()
         aRet := AP_GRAVAR(SZ1->Z1_OS, aSZ1, ;
-            {{"ZA_APROVAD", aReg[1]}, {"ZA_APVTIPO", aReg[2]}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
+            {{"ZA_APRHIST", aReg[1]}, {"ZA_APVTIPO", aReg[2]}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
              {"ZA_DTREC", dHoje}, {"ZA_HRREC", cAgora}, {"ZA_DESCRI", "Desaprovada: " + cMotivo}})
         AP_DESTRAVAR(cOs)
         If aRet[1]
@@ -577,7 +580,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
         aSZ1   := {{"Z1_APVMAIL", cEmail}, {"Z1_ENVDT", dHoje}, {"Z1_ENVHR", cAgora}, {"Z1_OSENVCL", "S"}, ;
                    {"Z1_APVDOR", AllTrim(Posicione("SA1", 1, xFilial("SA1") + SZ1->Z1_CLI + SZ1->Z1_LOJA, "A1_NOME"))}, ;
                    {"Z1_APVDATA", ""}, {"Z1_APVHORA", ""}, {"Z1_APVIP", ""}}
-        aSZA   := {{"ZA_APROVAD", "N"}, {"ZA_APVTIPO", cNovo}, {"ZA_HASH", cHash}, ;
+        aSZA   := {{"ZA_APRHIST", "N"}, {"ZA_APVTIPO", cNovo}, {"ZA_HASH", cHash}, ;
                    {"ZA_ENVDT", dHoje}, {"ZA_ENVHR", cAgora}, {"ZA_PRAZO", dHoje + SuperGetMV("MV_CNSAPRZ", .F., 2)}, ;
                    {"ZA_VALID", dValid}, {"ZA_EMAIL", cEmail}, {"ZA_POR", aUsu[1]}}
         aRet := AP_GRAVAR(cOs, aSZ1, aSZA)
@@ -595,7 +598,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
         If Empty(aEnv[1])
             // Nenhum e-mail saiu: o envio e desfeito (linha na SZA mata o token) e a OS volta a "a enviar".
             aRet := AP_GRAVAR(cOs, {{"Z1_ENVDT", ""}, {"Z1_ENVHR", ""}, {"Z1_OSENVCL", "N"}, {"Z1_APVDOR", ""}, {"Z1_APVMAIL", ""}}, ;
-                {{"ZA_APROVAD", "N"}, {"ZA_APVTIPO", ""}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
+                {{"ZA_APRHIST", "N"}, {"ZA_APVTIPO", ""}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
                  {"ZA_DTREC", dHoje}, {"ZA_HRREC", cAgora}, {"ZA_DESCRI", "Envio cancelado: nenhum e-mail saiu"}})
             AP_DESTRAVAR(cOs)
             // Desfazer falhou: o token segue valido e o job aprovaria por prazo sem o cliente ter recebido o link.
@@ -618,7 +621,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
         If !AP_SZ1(cOs)
             Return aRet
         EndIf
-        cAntes := AllTrim(SZ1->Z1_APROVAD)
+        cAntes := AllTrim(SZ1->Z1_APRHIST)
         // CHECAR (antes de gravar a interacao): OS aprovada/recusada so o admin mexe. Nao grava nada.
         If AP_TXT(jDados, "etapa") == "CHECAR"
             If (cAntes == "S" .Or. cAntes == "R") .And. !AP_RESPMAN()
@@ -634,19 +637,19 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
                 Return {.F., cErro, "", ""}
             EndIf
             // Relida sob a trava: outro ja reabriu.
-            If !(AllTrim(SZ1->Z1_APROVAD) $ "S|R")
+            If !(AllTrim(SZ1->Z1_APRHIST) $ "S|R")
                 AP_DESTRAVAR(cOs)
                 Return aRet
             EndIf
             aReg := U_CNSAPR("REG", {SZ1->Z1_PROJET, SZ1->Z1_REVISA, SZ1->Z1_TAREFA})
-            aSZ1 := {{"Z1_APROVAD", aReg[1]}, {"Z1_APVTIPO", aReg[2]}, {"Z1_OSENVCL", "N"}}
+            aSZ1 := {{"Z1_APRHIST", aReg[1]}, {"Z1_APVTIPO", aReg[2]}, {"Z1_OSENVCL", "N"}}
             aCampos := AP_ZERAR()
             For nI := 1 To Len(aCampos)
                 AAdd(aSZ1, {aCampos[nI], ""})
             Next nI
             aUsu := AP_USUARIO()
             aRet := AP_GRAVAR(SZ1->Z1_OS, aSZ1, ;
-                {{"ZA_APROVAD", aReg[1]}, {"ZA_APVTIPO", aReg[2]}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
+                {{"ZA_APRHIST", aReg[1]}, {"ZA_APVTIPO", aReg[2]}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
                  {"ZA_DTREC", dHoje}, {"ZA_HRREC", cAgora}, {"ZA_DESCRI", "Reaberta: interacao na OS"}})
             AP_DESTRAVAR(cOs)
             If aRet[1]
@@ -672,7 +675,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
         EndIf
         aUsu := AP_USUARIO()
         aRet := AP_GRAVAR(SZ1->Z1_OS, {{"Z1_ENVDT", ""}, {"Z1_ENVHR", ""}, {"Z1_OSENVCL", "N"}}, ;
-            {{"ZA_APROVAD", "N"}, {"ZA_APVTIPO", ""}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
+            {{"ZA_APRHIST", "N"}, {"ZA_APVTIPO", ""}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
              {"ZA_DTREC", dHoje}, {"ZA_HRREC", cAgora}, {"ZA_DESCRI", "Link invalidado: " + cMotivo}})
         AP_DESTRAVAR(cOs)
         If aRet[1]
@@ -708,7 +711,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
             Return aRet
         EndIf
         // Pela SZ1 primeiro (vale tambem pra OS do sistema antigo): link ja respondido = decidida (409).
-        If AllTrim(SZ1->Z1_APROVAD) $ "S|R|A" .And. !Empty(SZ1->Z1_APROVAD)
+        If AllTrim(SZ1->Z1_APRHIST) $ "S|R|A" .And. !Empty(SZ1->Z1_APRHIST)
             Return {.F., "DECIDIDA", Nil}
         EndIf
         If !lUltima
@@ -757,7 +760,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
             If Left(AllTrim(SZA->ZA_DESCRI), 12) == "Desaprovada:"
                 Return {"Desaprovada", "rosa"}
             EndIf
-            xAlvo := {SZA->ZA_APROVAD, SZA->ZA_APVTIPO, If(AllTrim(SZA->ZA_APROVAD) == "N", "", SZA->ZA_DTREC), SZA->ZA_ENVDT}
+            xAlvo := {SZA->ZA_APRHIST, SZA->ZA_APVTIPO, If(AllTrim(SZA->ZA_APRHIST) == "N", "", SZA->ZA_DTREC), SZA->ZA_ENVDT}
         EndIf
         aRet  := AP_LEGENDA(xAlvo)
 
@@ -839,12 +842,18 @@ Static Function AP_GRAVAR(cOs, aSZ1, aSZA)
     Local bErro  := ErrorBlock({|e| cErroBlk := cValToChar(e:Description), Break(e)})
     Local oErro  := Nil
     Local nPos   := AScan(aSZ1, {|x| x[1] == "Z1_APVTIPO"})
+    Local nPosH  := AScan(aSZ1, {|x| x[1] == "Z1_APRHIST"})
     Private __lA02Interno := .T.
 
     // Aprovacao manual (Z1_APVMAN, como o legado): S se manual (I) ou pre-aprovacao interna (M), N nas demais
     // (link W, prazo D, reaberta/aguardando).
     If nPos > 0 .And. SZ1->(FieldPos("Z1_APVMAN")) > 0
         AAdd(aSZ1, {"Z1_APVMAN", If(!Empty(AllTrim(aSZ1[nPos][2])) .And. AllTrim(aSZ1[nPos][2]) $ "IM", "S", "N")})
+    EndIf
+
+    // Z1_APROVAD (legado, S/N): S so quando o status da aprovacao (Z1_APRHIST) e S.
+    If nPosH > 0
+        AAdd(aSZ1, {"Z1_APROVAD", If(AllTrim(aSZ1[nPosH][2]) == "S", "S", "N")})
     EndIf
 
     // Erro de execucao vira retorno (transacao desfeita; quem chamou destrava a OS).
@@ -1023,7 +1032,7 @@ Static Function AP_PROXSEQ(cOs)
 Return StrZero(nSeq + 1, TamSX3("ZA_SEQ")[1])
 
 /*/{Protheus.doc} AP_PEGAR
-Trava a OS (LockByName, ate ~5 s) e posiciona a SZ1 (relida) com Z1_APROVAD = cEstado; senao destrava.
+Trava a OS (LockByName, ate ~5 s) e posiciona a SZ1 (relida) com Z1_APRHIST = cEstado; senao destrava.
 cEstado vazio = qualquer estado (fase ANT do model da OS).
 @return cErro  "" se pegou; senao a mensagem
 /*/
@@ -1045,7 +1054,7 @@ Static Function AP_PEGAR(cOs, cEstado, cMsg)
         // DbGoto no mesmo registro: estado como esta no banco (outra thread pode ter gravado).
         SZ1->(DbGoto(Recno()))
     EndIf
-    If !lAchou .Or. (!Empty(cEstado) .And. AllTrim(SZ1->Z1_APROVAD) != cEstado)
+    If !lAchou .Or. (!Empty(cEstado) .And. AllTrim(SZ1->Z1_APRHIST) != cEstado)
         AP_DESTRAVAR(cOs)
         Return cMsg
     EndIf
@@ -1263,7 +1272,7 @@ Static Function AP_AVISAR(cTrans, cOs, cQuem, cMotivo)
                 apia.cnsa001.U_CH_MAILPUB(aPara[nI], FwNoAccent(cCliente) + " - Alterada O.S. n. " + AllTrim(cOs), ;
                     apia.cnsa001.U_CH_HTMLPUB("", "OS " + AllTrim(cOs) + " alterada", "", ;
                         "A ordem de servi&ccedil;o foi alterada depois do envio para aprova&ccedil;&atilde;o. " + ;
-                        "O link enviado antes n&atilde;o vale mais" + If(AllTrim(SZ1->Z1_APROVAD) == "N", ;
+                        "O link enviado antes n&atilde;o vale mais" + If(AllTrim(SZ1->Z1_APRHIST) == "N", ;
                         ": voc&ecirc; vai receber um novo link.", "."), aLin, "", "", ""))
             EndIf
         Next nI
@@ -1332,7 +1341,7 @@ User Function CNSAPJOB()
         INNER JOIN %Table:SZ1% Z1
                 ON Z1.Z1_FILIAL = %xFilial:SZ1%
                AND TRIM(Z1.Z1_OS) = TRIM(ZA.ZA_OS)
-               AND Z1.Z1_APROVAD = 'N'
+               AND Z1.Z1_APRHIST = 'N'
                AND Z1.%NotDel%
         WHERE ZA.ZA_FILIAL = %xFilial:SZA%
           AND ZA.%NotDel%

@@ -11,6 +11,7 @@
 /*/{Protheus.doc} CNSMIGRA
 POST /CNSMIGRA - So administrador (RespMan).
   {"chamados": "<csv>", "anotacoes": "<csv>"} -> importa; JSON {sucesso, chamados, pulados, anotacoes, log[]}
+  {"acao": "aprhist"} -> copia o status da aprovacao para Z1_APRHIST/ZA_APRHIST (so onde esta vazio; pode repetir)
 @return lOk
 /*/
 @Post(endpoint="/CNSMIGRA")
@@ -30,6 +31,11 @@ User Function CNSMIGRA() As Logical
     EndIf
 
     oCorpo:FromJson(oRest:getBodyRequest())
+    If ValType(oCorpo["acao"]) == "C" .And. oCorpo["acao"] == "aprhist"
+        oResp["sucesso"] := .T.
+        oResp["log"]     := MG("APRHIST")
+        Return oRest:setStatusResponse(200, oResp:ToJson())
+    EndIf
     If ValType(oCorpo["chamados"]) != "C" .Or. ValType(oCorpo["anotacoes"]) != "C"
         oResp["erro"] := "Envie os campos chamados e anotacoes com o conteudo dos CSVs."
         Return oRest:setStatusResponse(400, oResp:ToJson())
@@ -61,6 +67,7 @@ Migracao - uma opcao por Case.
   LEGADO   (cMailId)                     -> ZA1_IDCH ja gravado para o id legado (vazio se nao migrado)
   CAMPOS   (aLinha)                      -> grava os campos do legado no ZA1 travado
   RESUMO   (cDescricaoCsv)               -> comeco da descricao em texto puro, no tamanho do ZA1_ANOT
+  APRHIST  ()                            -> aLog: Z1_APROVAD/ZA_APROVAD -> Z1_APRHIST/ZA_APRHIST (itens 105/107)
   CHAVES   (cIdCh)                       -> anotacoes ja gravadas do chamado (recarga sem duplicar)
 /*/
 Static Function MG(cOp, x1, x2)
@@ -240,6 +247,52 @@ Static Function MG(cOp, x1, x2)
             cTxt := StrTran(cTxt, CRLF + CRLF + CRLF, CRLF + CRLF)
         EndDo
         xRet := Left(cTxt, TamSX3("ZA1_ANOT")[1])
+
+    Case cOp == "APRHIST"
+        // OS: o status do fluxo vai para Z1_APRHIST e o Z1_APROVAD vira S/N (S so na aprovada).
+        nCh := 0
+        cAlias := GetNextAlias()
+        BeginSql Alias cAlias
+            SELECT R_E_C_N_O_ RECNO
+            FROM %Table:SZ1% SZ1
+            WHERE Z1_FILIAL = %xFilial:SZ1%
+              AND Z1_APRHIST = ' '
+              AND Z1_APROVAD <> ' '
+              AND %NotDel%
+        EndSql
+        While !(cAlias)->(Eof())
+            SZ1->(DbGoTo((cAlias)->RECNO))
+            RecLock("SZ1", .F.)
+            SZ1->Z1_APRHIST := SZ1->Z1_APROVAD
+            SZ1->Z1_APROVAD := If(AllTrim(SZ1->Z1_APRHIST) == "S", "S", "N")
+            SZ1->(MsUnlock())
+            nCh++
+            (cAlias)->(DbSkip())
+        EndDo
+        (cAlias)->(DbCloseArea())
+        // Historico (SZA): copia enquanto o campo antigo existir no dicionario.
+        nAn := 0
+        If SZA->(FieldPos("ZA_APROVAD")) > 0
+            cAlias := GetNextAlias()
+            BeginSql Alias cAlias
+                SELECT R_E_C_N_O_ RECNO
+                FROM %Table:SZA% SZA
+                WHERE ZA_FILIAL = %xFilial:SZA%
+                  AND ZA_APRHIST = ' '
+                  AND ZA_APROVAD <> ' '
+                  AND %NotDel%
+            EndSql
+            While !(cAlias)->(Eof())
+                SZA->(DbGoTo((cAlias)->RECNO))
+                RecLock("SZA", .F.)
+                SZA->ZA_APRHIST := SZA->ZA_APROVAD
+                SZA->(MsUnlock())
+                nAn++
+                (cAlias)->(DbSkip())
+            EndDo
+            (cAlias)->(DbCloseArea())
+        EndIf
+        xRet := {"OS convertidas (SZ1): " + cValToChar(nCh), "Linhas do historico convertidas (SZA): " + cValToChar(nAn)}
 
     Case cOp == "CHAVES"
         // Anotacoes ja gravadas do chamado x1: chave data|hora|texto (150) e "_ULTIMA" = maior ZA2_IDGRID.
