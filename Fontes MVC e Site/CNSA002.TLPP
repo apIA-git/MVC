@@ -30,7 +30,7 @@ User Function CNS002()
 
         // Legenda da aprovacao = coluna Aprovacao do portal (U_CNSAPR "LEG").
         For nI := 1 To Len(aLeg)
-            l_oBrowse:AddLegend("apia.cnsa004.U_CNSAPR('LEG',{SZ1->Z1_APROVAD,SZ1->Z1_APVTIPO,SZ1->Z1_APVDATA,SZ1->Z1_ENVDT,SZ1->Z1_DTDIGIT})[1]=='" + ;
+            l_oBrowse:AddLegend("apia.cnsa004.U_CNSAPR('LEG',{SZ1->Z1_APRHIST,SZ1->Z1_APVTIPO,SZ1->Z1_APVDATA,SZ1->Z1_ENVDT,SZ1->Z1_DTDIGIT})[1]=='" + ;
                 aLeg[nI][1] + "'", OS_CORAPR(aLeg[nI][2])[1], aLeg[nI][1])
         Next nI
         l_oBrowse:AddLegend(".T.", "WHITE", "Sem aprovacao")
@@ -390,7 +390,7 @@ Static Function OS_NUCLEOCOPIAR(cOsOrigem)
     Local aFields    := {}
     Local nI         := 0
     Local cOsNova    := ""
-    Local aFixos     := {"Z1_OS", "Z1_FILIAL", "Z1_DTDIGIT", "Z1_APROVAD", "Z1_FATURAR", ;
+    Local aFixos     := {"Z1_OS", "Z1_FILIAL", "Z1_DTDIGIT", "Z1_APRHIST", "Z1_APROVAD", "Z1_FATURAR", ;
         "Z1_APVDOR", "Z1_APVMAIL", "Z1_APVIP", "Z1_APVDATA", "Z1_APVHORA", ;
         "D_E_L_E_T_", "R_E_C_N_O_", "R_E_C_D_E_L_"}
     Local oModel     := Nil
@@ -435,6 +435,7 @@ Static Function OS_NUCLEOCOPIAR(cOsOrigem)
         // LoadValue: o X3_VALID do Z1_OS quebra fora da tela.
         oModelSZ1:LoadValue("Z1_OS", cOsNova)
         oModelSZ1:SetValue("Z1_DTDIGIT", Date())
+        oModelSZ1:SetValue("Z1_APRHIST", "N")
         oModelSZ1:SetValue("Z1_APROVAD", "N")
         oModelSZ1:SetValue("Z1_FATURAR", "N")
         oModelSZ1:SetValue("Z1_APVDOR",  "")
@@ -656,6 +657,7 @@ Static Function OS_NUCLEOINCLUIR(jQuery)
         oModelSZ1:SetValue("Z1_TOTAL",   If(OS_LERJSONNUM(jQuery,"horasTiDec") <> 0, OS_LERJSONNUM(jQuery,"horasTiDec"), Round(aHrFim[1] - aHrIni[1], 2)))
         // Analista so se veio (vazio pode cair no VALID do dicionario).
         OS_SETOPC(oModelSZ1, jQuery, {{"codAnalista", "Z1_TEC"}})
+        oModelSZ1:SetValue("Z1_APRHIST", "N")
         oModelSZ1:SetValue("Z1_APROVAD", "N")
         oModelSZ1:SetValue("Z1_FATURAR", "N")
 
@@ -1227,7 +1229,7 @@ Return AllTrim(Posicione("AA1", 1, xFilial("AA1") + PadR(cCodAnalista, TamSX3("A
 
 /*/{Protheus.doc} OS_STATUSCALC
 Status da OS no portal.
-@param  cAprovad   Valor de Z1_APROVAD ("S"/"A"/outro)
+@param  cAprovad   Valor de Z1_APRHIST ("S"/"A"/outro)
 @param  cFaturar   Valor de Z1_FATURAR ("S"/outro)
 @param  cTec       Codigo do tecnico (Z1_TEC) responsavel
 @return cStatus    "aprovada_faturada", "faturada_sem_aprovacao", "aprovada", "recusada", "aguardando_aprovacao" ou "negada"
@@ -1378,7 +1380,7 @@ Static Function OS_RESPOSTAOK(cOs, cMsg)
     oJson["mensagem"] := cMsg
     SZ1->(DbSetOrder(1))
     If SZ1->(DbSeek(cFilAnt + PadR(AllTrim(cOs), TamSX3("Z1_OS")[1])))
-        oJson["aprovad"] := AllTrim(SZ1->Z1_APROVAD)
+        oJson["aprovad"] := AllTrim(SZ1->Z1_APRHIST)
         oJson["interna"] := AllTrim(SZ1->Z1_INTERNO) == "S"
     EndIf
 Return oJson:ToJson()
@@ -1464,7 +1466,7 @@ User Function OS_APILISTAR() As Logical
         cSemCli := If(Empty(cFCli),     "S", "N")
         cSemDe  := If(Empty(cFDataDe),  "S", "N")
         cSemAte := If(Empty(cFDataAte), "S", "N")
-        // Estado da aprovacao (Z1_APROVAD), um ou mais: aprovad=P,N -> ",P,N,".
+        // Estado da aprovacao (Z1_APRHIST), um ou mais: aprovad=P,N -> ",P,N,".
         cFApv   := StrTran(Upper(AllTrim(OS_LERJSONTXT(jQuery, "aprovad"))), " ", "")
         cSemApv := If(Empty(cFApv), "S", "N")
         cFApv   := "," + cFApv + ","
@@ -1476,7 +1478,7 @@ User Function OS_APILISTAR() As Logical
                     SELECT Z1_OS, Z1_DTDIGIT, Z1_CLI, Z1_LOJA, Z1_USR, Z1_MODULO, Z1_MOTIV, Z1_TIPO, ;
                         Z1_DTOS, Z1_INTERNO, Z1_LOCAL, Z1_HRINI, Z1_INI, Z1_HRFIM, Z1_FIM, Z1_TRANS, Z1_PREVIST, ;
                         Z1_HRTOT, Z1_TOTAL, Z1_TEC, Z1_NUMPRO, Z1_PV, Z1_ALMOCO, Z1_PROJET, Z1_REVISA, ;
-                        Z1_TAREFA, Z1_CHPSD, Z1_CHTOTVS, Z1_CHHDK, Z1_IDCH, Z1_OSENVCL, Z1_LIN, Z1_VLRHR, Z1_APROVAD, Z1_FATURAR, ;
+                        Z1_TAREFA, Z1_CHPSD, Z1_CHTOTVS, Z1_CHHDK, Z1_IDCH, Z1_OSENVCL, Z1_LIN, Z1_VLRHR, Z1_APRHIST, Z1_FATURAR, ;
                         Z1_APVTIPO, Z1_APVDATA, Z1_ENVDT, ;
                         COUNT(*) OVER() AS SZ1_TOTAL
                     FROM %Table:SZ1% SZ1
@@ -1486,7 +1488,7 @@ User Function OS_APILISTAR() As Logical
                       AND (%Exp:cSemCli% = 'S' OR Z1_CLI = %Exp:cFCli%)
                       AND (%Exp:cSemDe% = 'S' OR Z1_DTOS >= %Exp:cFDataDe%)
                       AND (%Exp:cSemAte% = 'S' OR Z1_DTOS <= %Exp:cFDataAte%)
-                      AND (%Exp:cSemApv% = 'S' OR INSTR(%Exp:cFApv%, ',' || Z1_APROVAD || ',') > 0)
+                      AND (%Exp:cSemApv% = 'S' OR INSTR(%Exp:cFApv%, ',' || Z1_APRHIST || ',') > 0)
                       AND (
                             %Exp:cTextoUp% = ''
                             OR UPPER(Z1_OS) LIKE '%'||%Exp:cTextoUp%||'%'
@@ -1565,10 +1567,10 @@ User Function OS_APILISTAR() As Logical
             oLinha['osEnviada']      := AllTrim((cAlias)->Z1_OSENVCL)
             oLinha['linhaPv']        := AllTrim((cAlias)->Z1_LIN)
             oLinha['valorHora']      := (cAlias)->Z1_VLRHR
-            oLinha['status']         := OS_STATUSCALC(AllTrim((cAlias)->Z1_APROVAD), AllTrim((cAlias)->Z1_FATURAR), cTecAtual)
-            oLinha['aprovad']        := AllTrim((cAlias)->Z1_APROVAD)
+            oLinha['status']         := OS_STATUSCALC(AllTrim((cAlias)->Z1_APRHIST), AllTrim((cAlias)->Z1_FATURAR), cTecAtual)
+            oLinha['aprovad']        := AllTrim((cAlias)->Z1_APRHIST)
             oLinha['apvtipo']        := AllTrim((cAlias)->Z1_APVTIPO)
-            oLinha['aprovacao']      := apia.cnsa004.U_CNSAPR("LEG", {(cAlias)->Z1_APROVAD, (cAlias)->Z1_APVTIPO, ;
+            oLinha['aprovacao']      := apia.cnsa004.U_CNSAPR("LEG", {(cAlias)->Z1_APRHIST, (cAlias)->Z1_APVTIPO, ;
                                             (cAlias)->Z1_APVDATA, (cAlias)->Z1_ENVDT, (cAlias)->Z1_DTDIGIT})[1]
             AAdd(aRetorno, oLinha)
 
@@ -2556,7 +2558,7 @@ Return xRet
 
 /*/{Protheus.doc} CNS002APR
 Evento de aprovacao do model da OS (U_CNSAPR "OS"):
-  ModelPosVld = fase VLD (permissao), BeforeTTS = ANT (calcula Z1_APROVAD/Z1_APVTIPO),
+  ModelPosVld = fase VLD (permissao), BeforeTTS = ANT (calcula Z1_APRHIST/Z1_APVTIPO),
   InTTS = GRV (grava a reabertura na SZA), AfterTTS = DEP (pos-commit, fora da transacao)
 /*/
 // TLPP: membro sem visibilidade e PRIVATE.
@@ -2582,7 +2584,7 @@ Method ModelPosVld(oModel, cModelId) Class CNS002APR
     jFase["fase"] := "VLD"
     aRet := apia.cnsa004.U_CNSAPR("OS", oModel, "", jFase)
     If !aRet[1]
-        oModel:SetErrorMessage("SZ1MASTER", "Z1_APROVAD", "SZ1MASTER", "Z1_APROVAD", "CNS002APR", aRet[2])
+        oModel:SetErrorMessage("SZ1MASTER", "Z1_APRHIST", "SZ1MASTER", "Z1_APRHIST", "CNS002APR", aRet[2])
     EndIf
 
 Return aRet[1]
