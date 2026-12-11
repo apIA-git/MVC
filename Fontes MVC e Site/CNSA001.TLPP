@@ -2929,9 +2929,9 @@ Static Function CH_ENVIAREMAIL(cPara, cAssunto, cCorpo, cDe)
         Return .F.
     EndIf
 
-    // PROVISORIO (12/2026): em producao nao sai e-mail para cliente - so para @apia.com.br (tecnico/interno).
-    If CH_CONSULTA("PRD") .And. !("@APIA.COM.BR" $ Upper(AllTrim(cPara)))
-        ConOut("CH_ENVIAREMAIL: producao - e-mail para cliente bloqueado (" + AllTrim(cPara) + "): " + cAssunto)
+    // PROVISORIO (12/2026): em producao nao sai e-mail nenhum (nem cliente nem tecnico).
+    If CH_CONSULTA("PRD")
+        ConOut("CH_ENVIAREMAIL: producao - e-mail bloqueado (" + AllTrim(cPara) + "): " + cAssunto)
         Return .F.
     EndIf
 
