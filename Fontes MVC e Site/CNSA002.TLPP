@@ -236,6 +236,10 @@ Static Function OS_PREVALIDA(p_oModel)
                 Return .F.
             EndIf
         Next nI
+        // Z1_INTERNO pelo local (12/2026, pedido do chefe): S quando Remoto (1) ou Apia (3), N quando Presencial (2).
+        If !Empty(AllTrim(oModelSZ1:GetValue("Z1_LOCAL")))
+            oModelSZ1:LoadValue("Z1_INTERNO", If(AllTrim(oModelSZ1:GetValue("Z1_LOCAL")) $ "1|3", "S", "N"))
+        EndIf
         // Hora final depois da inicial e almoco menor que o tempo trabalhado (qualquer cliente).
         nMin := OS_MINUTOS(oModelSZ1:GetValue("Z1_HRFIM")) - OS_MINUTOS(oModelSZ1:GetValue("Z1_HRINI"))
         If !Empty(oModelSZ1:GetValue("Z1_HRINI")) .And. !Empty(oModelSZ1:GetValue("Z1_HRFIM"))

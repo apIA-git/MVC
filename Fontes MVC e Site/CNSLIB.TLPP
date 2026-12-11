@@ -1119,6 +1119,10 @@ User Function CNSOUTL(cAcao, x1, x2, x3, x4, x5, x6)
                 lConv := Upper(AllTrim(xQry["a03ConvCli"])) == "S"
             EndIf
         EndIf
+        // PROVISORIO (12/2026): em producao o cliente nao e convidado (sem e-mail para cliente).
+        If Upper(AllTrim(SuperGetMV("MV_CNSAAMB", .F., ""))) == "PRD"
+            lConv := .F.
+        EndIf
         If Upper(AllTrim(OUTL_CPO(oSZ6, "Z6_INTERNO"))) == "NAO" .And. lConv
             cValor := If(Empty(cIdCh), "", Posicione("ZA1", 1, xFilial("ZA1") + cIdCh, "ZA1_EMAIL")) + ";" + ;
                       Posicione("SA1", 1, xFilial("SA1") + cCli + cLoja, "A1_EMAIL")
