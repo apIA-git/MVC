@@ -2945,11 +2945,8 @@ Static Function CH_ENVIAREMAIL(cPara, cAssunto, cCorpo, cDe)
         EndIf
         cAssunto := "[TESTE] Para: " + AllTrim(cPara) + " - " + cAssunto
         cPara    := cTeste
-    // PROVISORIO (12/2026): em producao, sem modo teste, nao sai e-mail nenhum (nem cliente nem tecnico).
-    ElseIf CH_CONSULTA("PRD")
-        ConOut("CH_ENVIAREMAIL: producao - e-mail bloqueado (" + AllTrim(cPara) + "): " + cAssunto)
-        Return .F.
     EndIf
+    // Modo teste desligado (.F.): envio real, em qualquer ambiente (inclusive producao).
 
     cJson := '{'
     cJson +=   '"message": {'
