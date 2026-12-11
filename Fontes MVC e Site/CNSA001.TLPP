@@ -644,6 +644,7 @@ Consultas usadas em mais de um lugar - uma opcao por Case.
   TAREFA (cProjeto, cTarefa)   -> descricao da tarefa (AF9), mesma regra do OS_NOMETAREFA (CNSA002)
   ATIVIDADE (cIdCh)            -> {tem interacao (ZA2), tem OS (SZ1)} do chamado
   PRD       ()                 -> .T. no ambiente de producao (MV_CNSAAMB = PRD) - trava provisoria da inclusao
+  TESTE     ()                 -> .T. com o modo teste de e-mail ligado (MV_CNSATST logico = .T.)
 /*/
 Static Function CH_CONSULTA(cTipo, x1, x2)
     Local xRet     := Nil
@@ -654,6 +655,11 @@ Static Function CH_CONSULTA(cTipo, x1, x2)
     Local cRevisa  := ""
 
     Do Case
+    Case cTipo == "TESTE"
+        // MV_CNSATST: modo teste ligado com .T. (logico) ou S (caractere).
+        xRet := SuperGetMV("MV_CNSATST", .F., .F.)
+        xRet := If(ValType(xRet) == "L", xRet, Upper(AllTrim(cValToChar(xRet))) $ "S|T|.T.")
+
     Case cTipo == "PRD"
         xRet := Upper(AllTrim(SuperGetMV("MV_CNSAAMB", .F., ""))) == "PRD"
 
@@ -2919,6 +2925,7 @@ Envia um e-mail HTML via Microsoft Graph (sendMail) pelo U_CNSOUTL("HTTP") da cn
 @return lOk   .T. se o Graph aceitou (202 Accepted), .F. caso contrario
 /*/
 Static Function CH_ENVIAREMAIL(cPara, cAssunto, cCorpo, cDe)
+    Local cTeste  := ""
     Local cJson   := ""
     Local cUtf8   := ""
     Local aResp   := {}
@@ -2929,8 +2936,17 @@ Static Function CH_ENVIAREMAIL(cPara, cAssunto, cCorpo, cDe)
         Return .F.
     EndIf
 
-    // PROVISORIO (12/2026): em producao nao sai e-mail nenhum (nem cliente nem tecnico).
-    If CH_CONSULTA("PRD")
+    // Modo teste (MV_CNSATST = .T.): tudo vai so para o e-mail de teste (MV_CNSAEML), com o destinatario real no assunto.
+    If CH_CONSULTA("TESTE")
+        cTeste := AllTrim(SuperGetMV("MV_CNSAEML", .F., ""))
+        If Empty(cTeste)
+            ConOut("CH_ENVIAREMAIL: modo teste ligado sem e-mail de teste (MV_CNSAEML) - nao enviado: " + cAssunto)
+            Return .F.
+        EndIf
+        cAssunto := "[TESTE] Para: " + AllTrim(cPara) + " - " + cAssunto
+        cPara    := cTeste
+    // PROVISORIO (12/2026): em producao, sem modo teste, nao sai e-mail nenhum (nem cliente nem tecnico).
+    ElseIf CH_CONSULTA("PRD")
         ConOut("CH_ENVIAREMAIL: producao - e-mail bloqueado (" + AllTrim(cPara) + "): " + cAssunto)
         Return .F.
     EndIf
