@@ -222,6 +222,12 @@ Static Function CH_PREVALIDA(p_oModel)
         oModelZA1 := p_oModel:GetModel("ZA1MASTER")
         If oModelZA1 <> Nil
 
+            // PROVISORIO (12/2026): producao ainda nao abre chamado (tela/portal/e-mail); a carga do legado (CNSMIGRA) segue.
+            If CH_CONSULTA("PRD")
+                p_oModel:SetErrorMessage("ZA1MASTER", "ZA1_IDCH", "ZA1", "ZA1_IDCH", "CNSA001", "Inclusao ainda nao liberada em producao.")
+                Return .F.
+            EndIf
+
             If Empty(AllTrim(oModelZA1:GetValue("ZA1_ASSUNT")))
                 p_oModel:SetErrorMessage("ZA1MASTER", "ZA1_ASSUNT", "ZA1", "ZA1_ASSUNT", "CNSA001", "Informe o assunto do chamado.")
                 Return .F.
@@ -637,6 +643,7 @@ Consultas usadas em mais de um lugar - uma opcao por Case.
   AGENDA (nCham, cDataPadrao)  -> {cData, cHmini, cHmfim} da agenda (SZ6) do chamado
   TAREFA (cProjeto, cTarefa)   -> descricao da tarefa (AF9), mesma regra do OS_NOMETAREFA (CNSA002)
   ATIVIDADE (cIdCh)            -> {tem interacao (ZA2), tem OS (SZ1)} do chamado
+  PRD       ()                 -> .T. no ambiente de producao (MV_CNSAAMB = PRD) - trava provisoria da inclusao
 /*/
 Static Function CH_CONSULTA(cTipo, x1, x2)
     Local xRet     := Nil
@@ -647,6 +654,9 @@ Static Function CH_CONSULTA(cTipo, x1, x2)
     Local cRevisa  := ""
 
     Do Case
+    Case cTipo == "PRD"
+        xRet := Upper(AllTrim(SuperGetMV("MV_CNSAAMB", .F., ""))) == "PRD"
+
     Case cTipo == "ATIVIDADE"
         // {tem interacao (ZA2), tem OS (SZ1 com Z1_IDCH)} do chamado x1.
         xRet   := {CH_PROXZA2(x1) > 1, .F.}
@@ -3411,6 +3421,12 @@ Static Function CH_CRIARCHAMADOEMAIL(cTipInc)
     Local bLido      := {|c| aLido := U_CNSOUTL("HTTP", "PATCH", "https://graph.microsoft.com/v1.0/users/apia@apia.com.br/messages/" + ;
                             StrTran(StrTran(StrTran(c, "/", "%2F"), "+", "%2B"), "=", "%3D"), '{"isRead":true}'), ;
                             If(aLido[1] == 200, Nil, ConOut("CH_CRIARCHAMADOEMAIL: nao marcou como lido (" + cValToChar(aLido[1]) + "): " + aLido[2]))}
+
+    // PROVISORIO (12/2026): em producao nao abre chamado por e-mail (a caixa fica como esta, sem marcar lido).
+    If CH_CONSULTA("PRD")
+        ConOut("CH_CRIARCHAMADOEMAIL: inclusao ainda nao liberada em producao - leitura pulada.")
+        Return 0
+    EndIf
 
     // Outra importacao ainda rodando: pula esta (a outra ja le a caixa).
     nLock := CH_TRAVAREMAIL()
