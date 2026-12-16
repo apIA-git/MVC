@@ -127,6 +127,166 @@ User Function CNS001_COMPONENTES_LISTAR() As Logical
 Return oRest:setStatusResponse(500, '{"resultado":false,"erro":"' + CNS001_LUPA_JSONESC("Falha ao carregar a lupa: " + U_CNSOUTL("ERRO", cErroBlk, oErro)) + '"}')
 
 ////////////////////////////////////////////////////////////////////////////////
+// Feriados (SX5 tabela 63, a mesma da DataValida()) - usados nos indicadores
+// da tela inicial pra contar dias uteis (seg-sex menos feriados) de qualquer
+// mes, inclusive mes sem OS e data simulada.
+// GET /rest/CNSLIBFERIADOS?dataDe=AAAA-MM-DD&dataAte=AAAA-MM-DD
+// Sem dataDe: 1o de janeiro do ano corrente. Sem dataAte: 31/12 do ano de dataDe.
+// Devolve as datas ja expandidas no periodo: feriado fixo (DD/MM sem ano) vira
+// uma data por ano. {"resultado":true,"items":[{"data":"2026-12-25","descricao":"NATAL"}]}
+////////////////////////////////////////////////////////////////////////////////
+@Get(endpoint="/CNSLIBFERIADOS")
+User Function CNS001_FERIADOS_LISTAR() As Logical
+    Local cErroBlk   := ""  // descricao do erro (o objeto do Recover pode vir sem texto)
+    Local jQuery     := oRest:getQueryRequest() As Json
+    Local dDe        := CToD("")
+    Local dAte       := CToD("")
+    Local aItens     := {}
+    Local cItensJson := ""
+    Local cResposta  := ""
+    Local nI         := 0
+    Local oErro      := Nil
+    Local bErro      := Nil
+
+    oRest:setKeyHeaderResponse("Content-Type", "application/json")
+
+    // Usuario de servico da pagina do cliente (Aprovador-OS) so acessa /CNSAAPROVA.
+    If U_CNSSERVICO()
+        Return oRest:setStatusResponse(403, '{"erro":"Usuario sem acesso a este recurso."}')
+    EndIf
+
+    // Sem o ErrorBlock o erro nao cai no Recover. Restaurado em toda saida.
+    bErro := ErrorBlock({|e| cErroBlk := cValToChar(e:Description), Break(e)})
+    Begin Sequence
+
+        dDe  := SToD(StrTran(AllTrim(CNS001_LUPA_JSONSTR(jQuery, "dataDe")), "-", ""))
+        dAte := SToD(StrTran(AllTrim(CNS001_LUPA_JSONSTR(jQuery, "dataAte")), "-", ""))
+        If Empty(dDe)
+            dDe := SToD(StrZero(Year(Date()), 4) + "0101")
+        EndIf
+        If Empty(dAte)
+            dAte := SToD(StrZero(Year(dDe), 4) + "1231")
+        EndIf
+        If dAte < dDe .Or. Year(dAte) - Year(dDe) > 50
+            ErrorBlock(bErro)
+            Return oRest:setStatusResponse(400, '{"resultado":false,"erro":"Periodo invalido (?dataDe=AAAA-MM-DD&dataAte=AAAA-MM-DD, no maximo 50 anos)."}')
+        EndIf
+
+        aItens := CNS001_FERIADOS(dDe, dAte)
+
+        // Monta o array "items" na mao (nao aninha JsonObject dentro de
+        // JsonObject) - funciona igual com 0, 1 ou N linhas.
+        cItensJson := "["
+        For nI := 1 To Len(aItens)
+            If nI > 1
+                cItensJson += ","
+            EndIf
+            cItensJson += aItens[nI]:ToJson()
+        Next nI
+        cItensJson += "]"
+
+        cResposta := '{"resultado":' + If(Len(aItens) > 0, "true", "false") + ',"items":' + cItensJson + '}'
+
+        ErrorBlock(bErro)
+        Return oRest:setStatusResponse(200, cResposta)
+
+    Recover Using oErro
+        ErrorBlock(bErro)
+        If oErro != Nil
+            Return oRest:setStatusResponse(500, '{"resultado":false,"erro":"' + CNS001_LUPA_JSONESC(U_CNSOUTL("ERRO", cErroBlk, oErro)) + '"}')
+        EndIf
+    End Sequence
+    ErrorBlock(bErro)
+
+Return oRest:setStatusResponse(500, '{"resultado":false,"erro":"' + CNS001_LUPA_JSONESC("Falha ao carregar os feriados: " + U_CNSOUTL("ERRO", cErroBlk, oErro)) + '"}')
+
+////////////////////////////////////////////////////////////////////////////////
+// Feriados da SX5 tabela 63 entre dDe e dAte, ordenados por data.
+// X5_DESCRI comeca com a data: "DD/MM" sem ano = todo ano; "DD/MM/AA" ou
+// "DD/MM/AAAA" = so naquele ano. O resto do X5_DESCRI e a descricao.
+// Linha sem data valida no inicio e ignorada; 29/02 so entra em ano bissexto.
+////////////////////////////////////////////////////////////////////////////////
+Static Function CNS001_FERIADOS(dDe, dAte)
+    Local aRet    := {}
+    Local aDatas  := {}  // {DTOS, descricao}
+    Local oLinha  := Nil
+    Local cAlias  := GetNextAlias()
+    Local cDescri := ""
+    Local cDia    := ""
+    Local cMes    := ""
+    Local cAno    := ""
+    Local cDesc   := ""
+    Local cDtos   := ""
+    Local dData   := CToD("")
+    Local nAno    := 0
+    Local nAnoIni := 0
+    Local nAnoFim := 0
+    Local nI      := 0
+
+    BeginSql Alias cAlias
+        SELECT X5_DESCRI
+        FROM %Table:SX5% SX5
+        WHERE X5_FILIAL = %xFilial:SX5%
+          AND %NotDel%
+          AND X5_TABELA = '63'
+    EndSql
+
+    While !(cAlias)->(Eof())
+        cDescri := (cAlias)->X5_DESCRI
+        cDia    := SubStr(cDescri, 1, 2)
+        cMes    := SubStr(cDescri, 4, 2)
+        If SubStr(cDescri, 3, 1) == "/" .And. CNS001_SODIGITOS(cDia + cMes)
+            cAno  := ""
+            cDesc := SubStr(cDescri, 6)
+            If SubStr(cDescri, 6, 1) == "/"
+                If CNS001_SODIGITOS(SubStr(cDescri, 7, 4))
+                    cAno  := SubStr(cDescri, 7, 4)
+                    cDesc := SubStr(cDescri, 11)
+                ElseIf CNS001_SODIGITOS(SubStr(cDescri, 7, 2))
+                    cAno  := "20" + SubStr(cDescri, 7, 2)
+                    cDesc := SubStr(cDescri, 9)
+                EndIf
+            EndIf
+            nAnoIni := If(Empty(cAno), Year(dDe), Val(cAno))
+            nAnoFim := If(Empty(cAno), Year(dAte), Val(cAno))
+            For nAno := nAnoIni To nAnoFim
+                dData := SToD(StrZero(nAno, 4) + cMes + cDia)  // data invalida (29/02 fora de bissexto) volta vazia
+                cDtos := DToS(dData)
+                If !Empty(dData) .And. dData >= dDe .And. dData <= dAte .And. AScan(aDatas, {|x| x[1] == cDtos}) == 0
+                    AAdd(aDatas, {cDtos, AllTrim(cDesc)})
+                EndIf
+            Next nAno
+        EndIf
+        (cAlias)->(DbSkip())
+    EndDo
+    (cAlias)->(DbCloseArea())
+
+    ASort(aDatas, , , {|x, y| x[1] < y[1]})
+    For nI := 1 To Len(aDatas)
+        oLinha := JsonObject():New()
+        oLinha['data']      := SubStr(aDatas[nI][1], 1, 4) + "-" + SubStr(aDatas[nI][1], 5, 2) + "-" + SubStr(aDatas[nI][1], 7, 2)
+        oLinha['descricao'] := CNS001_LUPA_COMPSTR(aDatas[nI][2])
+        AAdd(aRet, oLinha)
+    Next nI
+
+Return aRet
+
+// .T. se o texto nao e vazio e so tem digitos (IsDigit olha so o 1o caractere).
+Static Function CNS001_SODIGITOS(cTexto)
+    Local nI := 0
+
+    If Empty(cTexto)
+        Return .F.
+    EndIf
+    For nI := 1 To Len(cTexto)
+        If !(SubStr(cTexto, nI, 1) $ "0123456789")
+            Return .F.
+        EndIf
+    Next nI
+
+Return .T.
+
+////////////////////////////////////////////////////////////////////////////////
 //                                                                            //
 //                 LUPAS COMPARTILHADAS - tecnico/cliente/projeto/tarefa     //
 //                                                                            //
@@ -1302,19 +1462,19 @@ User Function CNSOUTL(cAcao, x1, x2, x3, x4, x5, x6)
                 Exit
             EndIf
         Next nI
-        // Dicionario so com a sigla (Z6_TIPOAG = "NR;FE;CO;TR;MD;FA", sem "=descricao"):
+        // Dicionario so com a sigla (Z6_TIPOAG = "NR;FE;CO;TR;DO;FA", sem "=descricao"):
         // usa as mesmas descricoes do portal (cns009).
         If x1 == "Z6_TIPOAG"
             aResp := {{"NR", "Normal"}, {"FE", "Férias"}, {"CO", "Compensação"}, ;
-                      {"TR", "Treinamento"}, {"MD", "Médico"}, {"FA", "Falta"}}
+                      {"TR", "Treinamento"}, {"DO", "Médico"}, {"FA", "Falta"}}
             nI := AScan(aResp, {|x| x[1] == Upper(xRet)})
             If nI > 0
                 xRet := aResp[nI][2]
             EndIf
         EndIf
-        // Z6_LOCAL sem lista no dicionario: opcoes da agenda (1 Presencial, 2 Remoto, 3 Na Apia).
+        // Z6_LOCAL sem lista no dicionario: opcoes da agenda (1 Remoto, 2 Presencial, 3 Apia - mesmos codigos da OS).
         If x1 == "Z6_LOCAL" .And. Len(xRet) == 1 .And. xRet $ "123"
-            xRet := {"Presencial", "Remoto", "Na Apia"}[Val(xRet)]
+            xRet := {"Remoto", "Presencial", "Apia"}[Val(xRet)]
         EndIf
 
     //--- Motivo do erro para a mensagem (nunca "erro sem descricao") ---------
