@@ -843,7 +843,11 @@ Static Function OS_NUCLEOALTERAR(jQuery)
                 AllTrim(OS_LERJSONTXT(jQuery, "projeto")) != AllTrim(oModelSZ1:GetValue("Z1_PROJET"))
             oModelSZ1:LoadValue("Z1_TAREFA", "")
         EndIf
-        // Projeto/tarefa apagados no portal (vazio sozinho = nao mexe). Sem projeto, revisao e tarefa saem juntas.
+        OS_SETOPC(oModelSZ1, jQuery, {{"horasTiDec", "Z1_TOTAL", .T.}, ;
+            {"codAnalista", "Z1_TEC"}, {"osInterna", "Z1_INTERNO"}, {"local", "Z1_LOCAL"}, {"prevPmt", "Z1_PREVIST"}, ;
+            {"numProposta", "Z1_NUMPRO"}, {"pedVenda", "Z1_PV"}, {"projeto", "Z1_PROJET"}, ;
+            {"revisao", "Z1_REVISA"}, {"tarefa", "Z1_TAREFA"}})
+        // Projeto/tarefa apagados no portal (vazio sozinho = nao mexe). Depois do OS_SETOPC: a revisao antiga que o portal manda nao volta. Sem projeto, revisao e tarefa saem juntas.
         If AllTrim(OS_LERJSONTXT(jQuery, "limparProjeto")) == "1"
             oModelSZ1:LoadValue("Z1_PROJET", "")
             oModelSZ1:LoadValue("Z1_REVISA", "")
@@ -852,10 +856,6 @@ Static Function OS_NUCLEOALTERAR(jQuery)
         If AllTrim(OS_LERJSONTXT(jQuery, "limparTarefa")) == "1"
             oModelSZ1:LoadValue("Z1_TAREFA", "")
         EndIf
-        OS_SETOPC(oModelSZ1, jQuery, {{"horasTiDec", "Z1_TOTAL", .T.}, ;
-            {"codAnalista", "Z1_TEC"}, {"osInterna", "Z1_INTERNO"}, {"local", "Z1_LOCAL"}, {"prevPmt", "Z1_PREVIST"}, ;
-            {"numProposta", "Z1_NUMPRO"}, {"pedVenda", "Z1_PV"}, {"projeto", "Z1_PROJET"}, ;
-            {"revisao", "Z1_REVISA"}, {"tarefa", "Z1_TAREFA"}})
         // Translado (1 = Sim / 0 = Nao) e Almoco (decimal): chave presente (mesmo 0) grava - permite desmarcar/zerar.
         If jQuery["horasTranDec"] != Nil
             oModelSZ1:SetValue("Z1_TRANS", OS_LERJSONNUM(jQuery, "horasTranDec"))
