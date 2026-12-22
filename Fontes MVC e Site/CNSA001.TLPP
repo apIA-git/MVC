@@ -276,7 +276,8 @@ Static Function CH_PREVALIDA(p_oModel)
         EndIf
         If oModelZA1 <> Nil
             // Status so o administrador muda (mesma regra do CH_NUCLEOALTERAR).
-            If AllTrim(oModelZA1:GetValue("ZA1_STATUS")) <> AllTrim(ZA1->ZA1_STATUS)
+            // Incompleto (1) que ganha cliente muda sozinho (CH_NUCLEOALTERAR/CH_PREVALIDA), nao e troca do usuario.
+            If AllTrim(ZA1->ZA1_STATUS) <> "1" .And. AllTrim(oModelZA1:GetValue("ZA1_STATUS")) <> AllTrim(ZA1->ZA1_STATUS)
                 p_oModel:SetErrorMessage("ZA1MASTER", "ZA1_STATUS", "ZA1", "ZA1_STATUS", "CNSA001", "Somente administradores podem alterar o status do chamado.")
                 Return .F.
             EndIf
@@ -2195,7 +2196,7 @@ User Function CH_APICHAMADOS() As Logical
                     (Empty(cFStatus) .Or. AllTrim(ZA1->ZA1_STATUS) $ cFStatus) .And. ;
                     ( Empty(cVisao) .Or. ;
                       (cVisao == "fechados" .And. AllTrim(ZA1->ZA1_STATUS) == "6") .Or. ;
-                      (cVisao != "fechados" .And. AllTrim(ZA1->ZA1_STATUS) != "6" .And. ;
+                      (cVisao != "fechados" .And. (!Empty(cFStatus) .Or. AllTrim(ZA1->ZA1_STATUS) != "6") .And. ;
                        (cVisao == "todos" .Or. ;
                         (cVisao == "semResp" .And. Empty(AllTrim(ZA1->ZA1_CONSUL))) .Or. ;
                         (cVisao == "meus" .And. AllTrim(ZA1->ZA1_CONSUL) == cMeuTec))) )
@@ -2911,7 +2912,8 @@ User Function CH_JOBFECHA30()
             FROM %Table:ZA1% ZA1
             WHERE ZA1.ZA1_FILIAL = %xFilial:ZA1%
               AND ZA1.ZA1_STATUS <> '6'
-              AND ZA1.ZA1_MOD < %Exp:dLimite%
+              AND ( (ZA1.ZA1_MOD <> ' ' AND ZA1.ZA1_MOD < %Exp:dLimite%) OR
+                    (ZA1.ZA1_MOD = ' ' AND ZA1.ZA1_DATA < %Exp:dLimite%) )
               AND ZA1.%NotDel%
         EndSql
 

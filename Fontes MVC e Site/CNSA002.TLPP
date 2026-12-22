@@ -843,7 +843,12 @@ Static Function OS_NUCLEOALTERAR(jQuery)
                 AllTrim(OS_LERJSONTXT(jQuery, "projeto")) != AllTrim(oModelSZ1:GetValue("Z1_PROJET"))
             oModelSZ1:LoadValue("Z1_TAREFA", "")
         EndIf
-        // Tarefa apagada no portal (vazio sozinho = nao mexe).
+        // Projeto/tarefa apagados no portal (vazio sozinho = nao mexe). Sem projeto, revisao e tarefa saem juntas.
+        If AllTrim(OS_LERJSONTXT(jQuery, "limparProjeto")) == "1"
+            oModelSZ1:LoadValue("Z1_PROJET", "")
+            oModelSZ1:LoadValue("Z1_REVISA", "")
+            oModelSZ1:LoadValue("Z1_TAREFA", "")
+        EndIf
         If AllTrim(OS_LERJSONTXT(jQuery, "limparTarefa")) == "1"
             oModelSZ1:LoadValue("Z1_TAREFA", "")
         EndIf
@@ -1549,6 +1554,9 @@ User Function OS_APILISTAR() As Logical
             oLinha := JsonObject():New()
             oLinha['os']             := cOsAtual
             oLinha['dtDigitacao']    := OS_DATAISO((cAlias)->Z1_DTDIGIT)
+            // Tem Agenda: o inverso do Z6_TEMOS da Agenda (1 tem / 2 nao tem) - tecnico + data + horario (15 min).
+            oLinha['temAgenda']      := Val(U_CNSOUTL("TEMAGENDA", cTecAtual, StrTran(OS_DATAISO((cAlias)->Z1_DTOS), "-", ""), ;
+                AllTrim((cAlias)->Z1_HRINI), AllTrim((cAlias)->Z1_HRFIM)))
             oLinha['codCliente']     := cCliAtual
             oLinha['lojaCliente']    := cLojaAtual
             oLinha['nomeCliente']    := OS_NOMECLI(cCliAtual, cLojaAtual)

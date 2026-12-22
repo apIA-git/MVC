@@ -61,7 +61,8 @@ Return oRest:setStatusResponse(200, oResp:ToJson())
 
 /*/{Protheus.doc} CNSAPRHIST
 Conversao automatica do APRHIST: OS do sistema antigo chegam so com Z1_APROVAD.
-Chamada ao listar as OS (portal e tela). Uma por vez; ocupada = pula (a proxima listagem converte).
+Chamada ao listar as OS (portal e tela). Uma por vez; ocupada = pula (nao espera, nao trava a listagem).
+Custo: uma consulta na SZ1 so pelas OS com Z1_APRHIST vazio - normalmente nenhuma.
 /*/
 User Function CNSAPRHIST()
     Local cErroBlk := ""
