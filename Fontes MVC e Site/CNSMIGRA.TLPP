@@ -59,6 +59,28 @@ User Function CNSMIGRA() As Logical
 
 Return oRest:setStatusResponse(200, oResp:ToJson())
 
+/*/{Protheus.doc} CNSAPRHIST
+Conversao automatica do APRHIST: OS do sistema antigo chegam so com Z1_APROVAD.
+Chamada ao listar as OS (portal e tela). Uma por vez; ocupada = pula (a proxima listagem converte).
+/*/
+User Function CNSAPRHIST()
+    Local cErroBlk := ""
+    Local bErro    := Nil
+
+    If !LockByName("CNSAPRHIST", .T., .F.)
+        Return
+    EndIf
+    bErro := ErrorBlock({|e| cErroBlk := cValToChar(e:Description), Break(e)})
+    Begin Sequence
+        MG("APRHIST")
+    Recover
+        // Falha na conversao nao derruba a listagem.
+        ConOut("CNSAPRHIST: " + cErroBlk)
+    End Sequence
+    ErrorBlock(bErro)
+    UnLockByName("CNSAPRHIST", .T., .F.)
+Return
+
 /*/{Protheus.doc} MG
 Migracao - uma opcao por Case.
   IMPORTAR (cCsvChamados, cCsvAnotacoes) -> {nChamados, nPulados, nAnotacoes, aLog}
@@ -263,10 +285,13 @@ Static Function MG(cOp, x1, x2)
         While !(cAlias)->(Eof())
             SZ1->(DbGoTo((cAlias)->RECNO))
             RecLock("SZ1", .F.)
-            SZ1->Z1_APRHIST := SZ1->Z1_APROVAD
-            SZ1->Z1_APROVAD := If(AllTrim(SZ1->Z1_APRHIST) == "S", "S", "N")
+            // Reconfere travado: outra thread pode ter convertido (senao o S/N viraria o status).
+            If Empty(SZ1->Z1_APRHIST)
+                SZ1->Z1_APRHIST := SZ1->Z1_APROVAD
+                SZ1->Z1_APROVAD := If(AllTrim(SZ1->Z1_APRHIST) == "S", "S", "N")
+                nCh++
+            EndIf
             SZ1->(MsUnlock())
-            nCh++
             (cAlias)->(DbSkip())
         EndDo
         (cAlias)->(DbCloseArea())
@@ -285,9 +310,11 @@ Static Function MG(cOp, x1, x2)
             While !(cAlias)->(Eof())
                 SZA->(DbGoTo((cAlias)->RECNO))
                 RecLock("SZA", .F.)
-                SZA->ZA_APRHIST := SZA->ZA_APROVAD
+                If Empty(SZA->ZA_APRHIST)
+                    SZA->ZA_APRHIST := SZA->ZA_APROVAD
+                    nAn++
+                EndIf
                 SZA->(MsUnlock())
-                nAn++
                 (cAlias)->(DbSkip())
             EndDo
             (cAlias)->(DbCloseArea())

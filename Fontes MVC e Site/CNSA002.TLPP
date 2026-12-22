@@ -22,6 +22,9 @@ User Function CNS002()
     // Mesmo namespace: precisa do prefixo "u_".
     Private aRotina := u_MenuDef()
 
+    // OS do sistema antigo chegam sem Z1_APRHIST (legenda em branco): converte antes de abrir.
+    U_CNSAPRHIST()
+
     l_oBrowse := FWMBrowse():New()
     If l_oBrowse <> Nil
 
@@ -162,6 +165,8 @@ Static Function OS_MONTARMODEL(nOperAtivar, bTela)
         // Numero AA + sequencia do ano no lugar do inicializador (LoadValue: Z1_OS nao e editavel).
         If nOperAtivar == 3
             l_oModel:GetModel("SZ1MASTER"):LoadValue("Z1_OS", OS_PROXIMONUM())
+            // Hora da digitacao (a data vem do dicionario).
+            l_oModel:GetModel("SZ1MASTER"):LoadValue("Z1_HRDIGIT", Left(Time(), 5))
             // Analista = tecnico do usuario logado (pode trocar na tela).
             cTec := AllTrim(Posicione("AA1", 4, xFilial("AA1") + __cUserId, "AA1_CODTEC"))
             If !Empty(cTec)
@@ -439,6 +444,7 @@ Static Function OS_NUCLEOCOPIAR(cOsOrigem)
         // LoadValue: o X3_VALID do Z1_OS quebra fora da tela.
         oModelSZ1:LoadValue("Z1_OS", cOsNova)
         oModelSZ1:SetValue("Z1_DTDIGIT", Date())
+        oModelSZ1:LoadValue("Z1_HRDIGIT", Left(Time(), 5))
         oModelSZ1:SetValue("Z1_APRHIST", "N")
         oModelSZ1:SetValue("Z1_APROVAD", "N")
         oModelSZ1:SetValue("Z1_FATURAR", "N")
@@ -646,6 +652,7 @@ Static Function OS_NUCLEOINCLUIR(jQuery)
         // LoadValue: o X3_VALID do Z1_OS quebra fora da tela.
         oModelSZ1:LoadValue("Z1_OS", cOs)
         oModelSZ1:SetValue("Z1_DTDIGIT", If(Empty(cDtDigit), Date(), STOD(StrTran(cDtDigit,"-",""))))
+        oModelSZ1:LoadValue("Z1_HRDIGIT", Left(Time(), 5))
         oModelSZ1:SetValue("Z1_CLI",     cCli)
         oModelSZ1:SetValue("Z1_LOJA",    cLoja)
         oModelSZ1:SetValue("Z1_USR",     AllTrim(OS_LERJSONTXT(jQuery,"usuario")))
@@ -830,6 +837,15 @@ Static Function OS_NUCLEOALTERAR(jQuery)
         EndIf
         If OS_LERJSONNUM(jQuery,"horasTiDec") == 0 .And. !Empty(aHrIni[2]) .And. !Empty(aHrFim[2])
             oModelSZ1:SetValue("Z1_TOTAL", Round(aHrFim[1] - aHrIni[1], 2))
+        EndIf
+        // Projeto trocado: a tarefa antiga e de outro projeto (a nova, se veio, entra no OS_SETOPC).
+        If !Empty(AllTrim(OS_LERJSONTXT(jQuery, "projeto"))) .And. ;
+                AllTrim(OS_LERJSONTXT(jQuery, "projeto")) != AllTrim(oModelSZ1:GetValue("Z1_PROJET"))
+            oModelSZ1:LoadValue("Z1_TAREFA", "")
+        EndIf
+        // Tarefa apagada no portal (vazio sozinho = nao mexe).
+        If AllTrim(OS_LERJSONTXT(jQuery, "limparTarefa")) == "1"
+            oModelSZ1:LoadValue("Z1_TAREFA", "")
         EndIf
         OS_SETOPC(oModelSZ1, jQuery, {{"horasTiDec", "Z1_TOTAL", .T.}, ;
             {"codAnalista", "Z1_TEC"}, {"osInterna", "Z1_INTERNO"}, {"local", "Z1_LOCAL"}, {"prevPmt", "Z1_PREVIST"}, ;
@@ -1446,6 +1462,9 @@ User Function OS_APILISTAR() As Logical
     If U_CNSSERVICO()
         Return OS_ERRO(403, "Usuario sem acesso a este recurso.")
     EndIf
+
+    // OS do sistema antigo chegam sem Z1_APRHIST (legenda em branco): converte antes de listar.
+    U_CNSAPRHIST()
 
     // Sem o ErrorBlock o erro nao cai no Recover. Restaurado em toda saida.
     bErro := ErrorBlock({|e| cErroBlk := cValToChar(e:Description), Break(e)})
@@ -2619,7 +2638,7 @@ Method InTTS(oModel, cModelId) Class CNS002APR
 Return
 
 // Depois do commit: e-mail pendente da invalidacao do link e libera a trava da aprovacao (U_CNSAPR).
-// OS confirmada (incluir/alterar): chamados dela com tecnico (Assumido/Pendente Cli.) vao para Pendente Apia (4).
+// OS confirmada (incluir/alterar, nao a gravacao da aprovacao): chamados dela com tecnico (Assumido/Pendente Cli.) vao para Pendente Apia (4).
 Method AfterTTS(oModel, cModelId) Class CNS002APR
     Local jFase := JsonObject():New()
     Local aCh   := {}
@@ -2628,7 +2647,8 @@ Method AfterTTS(oModel, cModelId) Class CNS002APR
     jFase["fase"] := "DEP"
     apia.cnsa004.U_CNSAPR("OS", oModel, "", jFase)
 
-    If oModel:GetOperation() != MODEL_OPERATION_DELETE
+    // Gravacao da aprovacao (U_CNSAPR, __lA02Interno) nao e incluir/alterar OS: nao mexe no chamado.
+    If oModel:GetOperation() != MODEL_OPERATION_DELETE .And. !(Type("__lA02Interno") == "L" .And. __lA02Interno)
         aCh := OS_ZA3("LER", AllTrim(SZ1->Z1_OS), AllTrim(SZ1->Z1_IDCH))
         ZA1->(DbSetOrder(1))
         For nI := 1 To Len(aCh)
