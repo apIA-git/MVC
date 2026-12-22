@@ -275,9 +275,9 @@ Static Function CH_PREVALIDA(p_oModel)
             Return .F.
         EndIf
         If oModelZA1 <> Nil
-            // Analista troca o status do proprio chamado, menos reabrir chamado fechado (so admin).
-            If AllTrim(ZA1->ZA1_STATUS) == "6" .And. AllTrim(oModelZA1:GetValue("ZA1_STATUS")) <> "6"
-                p_oModel:SetErrorMessage("ZA1MASTER", "ZA1_STATUS", "ZA1", "ZA1_STATUS", "CNSA001", "Somente administradores podem reabrir chamado fechado.")
+            // Status so o administrador muda (mesma regra do CH_NUCLEOALTERAR).
+            If AllTrim(oModelZA1:GetValue("ZA1_STATUS")) <> AllTrim(ZA1->ZA1_STATUS)
+                p_oModel:SetErrorMessage("ZA1MASTER", "ZA1_STATUS", "ZA1", "ZA1_STATUS", "CNSA001", "Somente administradores podem alterar o status do chamado.")
                 Return .F.
             EndIf
             If AllTrim(oModelZA1:GetValue("ZA1_ANOT")) <> AllTrim(ZA1->ZA1_ANOT)
@@ -1156,6 +1156,12 @@ User Function CNSA_INTERAGIR()
 
     // Cliente e tecnico do chamado (o tecnico so se nao foi ele quem interagiu).
     If !Empty(cTextoInteracao)
+        // Interacao conta como movimento: o CH_JOBFECHA30 olha o ZA1_MOD.
+        If CH_ACHARZA1(cIdCh)
+            RecLock("ZA1", .F.)
+            ZA1->ZA1_MOD := Date()
+            ZA1->(MsUnlock())
+        EndIf
         aEnvio := CH_PERGUNTAEMAIL("Nova Interacao - Chamado " + cIdCh, !Empty(cEmailCli), cConsul <> AllTrim(cConsultor))
         If aEnvio[1]
             CH_EMAIL("INTERACAO", cEmailCli, cIdCh, cTextoInteracao, "incluida", "Nova Interacao")
@@ -1589,7 +1595,7 @@ Altera o chamado pelo model (tela e REST): CH_PREVALIDA e CH_POSGRAVACAO sempre 
 @param  cTarefa             Nova tarefa (vazio = nao altera)
 @param  lLimparCliente      Limpa o cliente do chamado
 @param  lLimparConsultor    Limpa o tecnico do chamado
-@param  cStatus             Novo status (1/2/3/4/5, vazio = nao altera) - so admin (CH_TEMACESSOGRUPO), inclusive pra reabrir/fechar chamado ja fechado
+@param  cStatus             Novo status (1 a 6, vazio = nao altera) - so admin (CH_TEMACESSOGRUPO), inclusive pra reabrir/fechar chamado ja fechado
 @param  lNotificarCliente   .T. pra tambem enviar e-mail ao cliente sobre as mudancas (ver CH_POSGRAVACAO/CH_EMAIL) - decisao do front (dialogo "deseja informar o cliente?")
 @return Array {nStatusHTTP, cCorpoJsonOuMensagem}
 @param  lNotificarTecnico   .F. pra NAO enviar os e-mails de designacao/remocao ao analista (default .T.)
@@ -1597,7 +1603,8 @@ Altera o chamado pelo model (tela e REST): CH_PREVALIDA e CH_POSGRAVACAO sempre 
 @param  lLimparDescricao    Limpa a descricao do chamado
 /*/
 Static Function CH_NUCLEOALTERAR(cIdCh, cAssunto, cDtAbertura, cTipo, cCodCliente, cLojaCliente, ;
-    cEmailCliente, cCodConsultor, cProjeto, cTarefa, lLimparCliente, lLimparConsultor, cStatus, lNotificarCliente, lNotificarTecnico, cDescricao, lLimparDescricao)
+    cEmailCliente, cCodConsultor, cProjeto, cTarefa, lLimparCliente, lLimparConsultor, cStatus, lNotificarCliente, lNotificarTecnico, cDescricao, lLimparDescricao, ;
+    lLimparProjeto, lLimparTarefa, lLimparEmail)
     Local cErroBlk := ""  // descricao do erro (o objeto do Recover pode vir sem texto)
     Local oErroRec := Nil  // objeto do erro (erro do framework nao passa pelo bErro)
     Local oJson              := JsonObject():New()
@@ -1614,9 +1621,12 @@ Static Function CH_NUCLEOALTERAR(cIdCh, cAssunto, cDtAbertura, cTipo, cCodClient
     Default lNotificarTecnico := .T.
     Default cDescricao        := ""
     Default lLimparDescricao  := .F.
+    Default lLimparProjeto    := .F.
+    Default lLimparTarefa     := .F.
+    Default lLimparEmail      := .F.
 
     If !Empty(cStatus)
-        If Len(cStatus) != 1 .Or. !(cStatus $ "12345")
+        If Len(cStatus) != 1 .Or. !(cStatus $ "123456")
             Return {400, CH_ERRO("Status invalido.")}
         EndIf
         If !CH_TEMACESSOGRUPO()
@@ -1668,7 +1678,9 @@ Static Function CH_NUCLEOALTERAR(cIdCh, cAssunto, cDtAbertura, cTipo, cCodClient
             EndIf
         EndIf
 
-        If !Empty(cEmailCliente)
+        If lLimparEmail
+            oModelZA1:LoadValue("ZA1_EMAIL", "")
+        ElseIf !Empty(cEmailCliente)
             oModelZA1:LoadValue("ZA1_EMAIL", cEmailCliente)
         EndIf
 
@@ -1680,10 +1692,15 @@ Static Function CH_NUCLEOALTERAR(cIdCh, cAssunto, cDtAbertura, cTipo, cCodClient
             U_CNSA_TECNICO()
         EndIf
 
-        If !Empty(cProjeto)
+        // Campo apagado no portal chega como limpar* (vazio sozinho = nao mexe).
+        If lLimparProjeto
+            oModelZA1:LoadValue("ZA1_PROJ", "")
+        ElseIf !Empty(cProjeto)
             oModelZA1:LoadValue("ZA1_PROJ", cProjeto)
         EndIf
-        If !Empty(cTarefa)
+        If lLimparTarefa
+            oModelZA1:LoadValue("ZA1_TAREFA", "")
+        ElseIf !Empty(cTarefa)
             oModelZA1:LoadValue("ZA1_TAREFA", cTarefa)
         EndIf
 
@@ -1750,7 +1767,9 @@ User Function CH_APIALTERAR() As Logical
         AllTrim(CH_LERJSONTXT(jQuery,"projeto")), AllTrim(CH_LERJSONTXT(jQuery,"tarefa")), AllTrim(CH_LERJSONTXT(jQuery,"limparCliente")) == "1", AllTrim(CH_LERJSONTXT(jQuery,"limparConsultor")) == "1", ;
         AllTrim(CH_LERJSONTXT(jQuery,"status")), AllTrim(CH_LERJSONTXT(jQuery,"notificarCliente")) == "1", ;
         AllTrim(CH_LERJSONTXT(jQuery,"notificarTecnico")) != "0", ;
-        AllTrim(CH_LERJSONTXT(jQuery,"descricao")), AllTrim(CH_LERJSONTXT(jQuery,"limparDescricao")) == "1")
+        AllTrim(CH_LERJSONTXT(jQuery,"descricao")), AllTrim(CH_LERJSONTXT(jQuery,"limparDescricao")) == "1", ;
+        AllTrim(CH_LERJSONTXT(jQuery,"limparProjeto")) == "1", AllTrim(CH_LERJSONTXT(jQuery,"limparTarefa")) == "1", ;
+        AllTrim(CH_LERJSONTXT(jQuery,"limparEmail")) == "1")
 
 Return oRest:setStatusResponse(aResultado[1], aResultado[2])
 
@@ -1901,6 +1920,10 @@ Static Function CH_NUCLEOEXCLUIR(cIdCh, cMotivo, lNotificarCliente, lNotificarTe
     // Sem model (RecLock direto, de proposito): obrigatorios ficam no front.
     If !CH_ACHARZA1(cIdCh)
         Return {404, "Chamado nao encontrado."}
+    EndIf
+    // Mesma regra da tela classica: chamado com tecnico exige o motivo (vai no e-mail de encerramento).
+    If !Empty(AllTrim(ZA1->ZA1_CONSUL)) .And. Empty(AllTrim(cMotivo))
+        Return {400, "Informe o motivo do cancelamento."}
     EndIf
 
     bErro := ErrorBlock({|e| cErroBlk := cValToChar(e:Description), Break(e)})
@@ -2118,6 +2141,7 @@ User Function CH_APICHAMADOS() As Logical
     Local dFDataAte  := CToD("")
     // Botoes da lista (portal): visao semResp / todos / meus / fechados; vazio = nao filtra.
     Local cVisao     := ""
+    Local cFStatus   := ""
     Local cMeuTec    := ""
     Local aRet       := {500, CH_ERRO("Falha ao listar os chamados.")}
     Local bErro      := Nil
@@ -2149,6 +2173,8 @@ User Function CH_APICHAMADOS() As Logical
         dFDataDe  := SToD(StrTran(AllTrim(CH_LERJSONTXT(jQuery, "dataDe")), "-", ""))
         dFDataAte := SToD(StrTran(AllTrim(CH_LERJSONTXT(jQuery, "dataAte")), "-", ""))
         cVisao    := AllTrim(CH_LERJSONTXT(jQuery, "visao"))
+        // Status da busca avancada: "3,6" (vazio = todos).
+        cFStatus  := AllTrim(CH_LERJSONTXT(jQuery, "status"))
         cMeuTec   := AllTrim(Posicione("AA1", 4, xFilial("AA1") + __cUserId, "AA1_CODTEC"))
 
         dbSelectArea("ZA1")
@@ -2166,6 +2192,7 @@ User Function CH_APICHAMADOS() As Logical
                     (Empty(cFCli) .Or. AllTrim(ZA1->ZA1_CLIENT) == cFCli) .And. ;
                     (Empty(dFDataDe) .Or. ZA1->ZA1_DATA >= dFDataDe) .And. ;
                     (Empty(dFDataAte) .Or. ZA1->ZA1_DATA <= dFDataAte) .And. ;
+                    (Empty(cFStatus) .Or. AllTrim(ZA1->ZA1_STATUS) $ cFStatus) .And. ;
                     ( Empty(cVisao) .Or. ;
                       (cVisao == "fechados" .And. AllTrim(ZA1->ZA1_STATUS) == "6") .Or. ;
                       (cVisao != "fechados" .And. AllTrim(ZA1->ZA1_STATUS) != "6" .And. ;
@@ -2398,6 +2425,13 @@ Static Function CH_GRAVARINTERACAO(cIdCh, cConsultor, cTexto, cOs, cErro)
             EndIf
 
             lOk := oModel:VldData() .And. oModel:CommitData()
+
+            // Interacao conta como movimento: o CH_JOBFECHA30 olha o ZA1_MOD.
+            If lOk .And. CH_ACHARZA1(cIdCh)
+                RecLock("ZA1", .F.)
+                ZA1->ZA1_MOD := Date()
+                ZA1->(MsUnlock())
+            EndIf
 
             If !lOk
                 oErroModel := oModel:GetErrorMessage()

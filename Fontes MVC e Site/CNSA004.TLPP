@@ -243,6 +243,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
     Local nOper    := 0
     Local dHoje    := Date()
     Local cAgora   := Left(Time(), 5)
+    Local cIp      := ""
     Local lMudou   := .F.
     Local jOs      := Nil
     Local jInt     := Nil
@@ -426,6 +427,8 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
     //--- Pre-aprova / pre-recusa (so RESPMAN, so em P)
     Case cTrans == "PRE" .Or. cTrans == "PRR"
         cOs := xAlvo
+        // IP de quem decide (Z1_APVIP/ZA_IP): REST manda em jDados; tela do Protheus nao manda.
+        cIp := If(Empty(AP_TXT(jDados, "ip")), AllTrim(cValToChar(GetClientIP())), AP_TXT(jDados, "ip"))
         If !AP_RESPMAN()
             Return {.F., "Somente o administrador pode " + If(cTrans == "PRE", "pre-aprovar", "pre-recusar") + " a OS.", "", ""}
         EndIf
@@ -441,15 +444,15 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
             aTaf  := AP_TAREFA(SZ1->Z1_PROJET, SZ1->Z1_REVISA, SZ1->Z1_TAREFA)
             cNovo := If(aTaf[2] == "VB", "A", "N")
             aSZ1  := {{"Z1_APRHIST", cNovo}, {"Z1_APVTIPO", "M"}, ;
-                      {"Z1_APVDATA", ""}, {"Z1_APVHORA", ""}, {"Z1_APVIP", ""}}
+                      {"Z1_APVDATA", ""}, {"Z1_APVHORA", ""}, {"Z1_APVIP", cIp}}
             aSZA  := {{"ZA_APRHIST", cNovo}, {"ZA_APVTIPO", "M"}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
-                      {"ZA_DTREC", dHoje}, {"ZA_HRREC", cAgora}}
+                      {"ZA_IP", cIp}, {"ZA_DTREC", dHoje}, {"ZA_HRREC", cAgora}}
         Else
             cNovo := "R"
             aSZ1  := {{"Z1_APRHIST", "R"}, {"Z1_APVTIPO", "M"}, {"Z1_APVDOR", aUsu[1]}, {"Z1_APVMAIL", aUsu[2]}, ;
-                      {"Z1_APVDATA", dHoje}, {"Z1_APVHORA", cAgora}, {"Z1_APVIP", ""}, {"Z1_APVOBS", cMotivo}}
+                      {"Z1_APVDATA", dHoje}, {"Z1_APVHORA", cAgora}, {"Z1_APVIP", cIp}, {"Z1_APVOBS", cMotivo}}
             aSZA  := {{"ZA_APRHIST", "R"}, {"ZA_APVTIPO", "M"}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
-                      {"ZA_DTREC", dHoje}, {"ZA_HRREC", cAgora}, {"ZA_DESCRI", cMotivo}}
+                      {"ZA_IP", cIp}, {"ZA_DTREC", dHoje}, {"ZA_HRREC", cAgora}, {"ZA_DESCRI", cMotivo}}
         EndIf
         aRet := AP_GRAVAR(SZ1->Z1_OS, aSZ1, aSZA)
         AP_DESTRAVAR(cOs)
@@ -464,6 +467,8 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
     //--- Aprova / recusa (link W, manual I ou prazo D)
     Case cTrans == "APR" .Or. cTrans == "REC"
         cOs := xAlvo
+        // IP de quem decide (Z1_APVIP/ZA_IP): REST manda em jDados; tela do Protheus nao manda.
+        cIp := If(Empty(AP_TXT(jDados, "ip")), AllTrim(cValToChar(GetClientIP())), AP_TXT(jDados, "ip"))
         If !(cOrigem $ "W|I|D") .Or. Empty(cOrigem) .Or. (cTrans == "REC" .And. cOrigem == "D")
             Return {.F., "Origem invalida para " + cTrans + ".", "", ""}
         EndIf
@@ -496,10 +501,10 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
         EndCase
         cNovo := If(cTrans == "APR", "S", "R")
         aSZ1  := {{"Z1_APRHIST", cNovo}, {"Z1_APVTIPO", cOrigem}, {"Z1_APVDATA", dHoje}, {"Z1_APVHORA", cAgora}, ;
-                  {"Z1_APVIP", If(cOrigem == "W", AP_TXT(jDados, "ip"), "")}, {"Z1_APVMAIL", aUsu[2]}, ;
+                  {"Z1_APVIP", If(cOrigem $ "W|I", cIp, "")}, {"Z1_APVMAIL", aUsu[2]}, ;
                   {"Z1_APVDOR", aUsu[1]}}
         aSZA  := {{"ZA_APRHIST", cNovo}, {"ZA_APVTIPO", cOrigem}, {"ZA_POR", aUsu[1]}, {"ZA_EMAIL", aUsu[2]}, ;
-                  {"ZA_IP", If(cOrigem == "W", AP_TXT(jDados, "ip"), "")}, {"ZA_DTREC", dHoje}, {"ZA_HRREC", cAgora}}
+                  {"ZA_IP", If(cOrigem $ "W|I", cIp, "")}, {"ZA_DTREC", dHoje}, {"ZA_HRREC", cAgora}}
         // Motivo da recusa (obrigatorio) ou observacao da aprovacao (opcional).
         If !Empty(cMotivo)
             AAdd(aSZ1, {"Z1_APVOBS", cMotivo})
@@ -760,6 +765,10 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
             If Left(AllTrim(SZA->ZA_DESCRI), 12) == "Desaprovada:"
                 Return {"Desaprovada", "rosa"}
             EndIf
+            // Linha do envio: fato fixo (pela data de hoje viraria "Prazo vencido" dias depois).
+            If AllTrim(SZA->ZA_APRHIST) == "N" .And. !Empty(SZA->ZA_ENVDT)
+                Return {"Enviada", "amarelo"}
+            EndIf
             xAlvo := {SZA->ZA_APRHIST, SZA->ZA_APVTIPO, If(AllTrim(SZA->ZA_APRHIST) == "N", "", SZA->ZA_DTREC), SZA->ZA_ENVDT}
         EndIf
         aRet  := AP_LEGENDA(xAlvo)
@@ -773,7 +782,8 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
                  {"Pre-aprovada, a enviar", "azul"}, {"A enviar ao cliente", "azul"}, ;
                  {"Aguardando cliente", "amarelo"}, {"Prazo vencido", "rosa"}, ;
                  {"Aprovada (cliente)", "verde"}, {"Aprovada (prazo)", "azul"}, ;
-                 {"Aprovada (manual)", "azul"}, {"Aprovada", "verde"}, {"Desaprovada", "rosa"}}
+                 {"Aprovada (manual)", "azul"}, {"Aprovada", "verde"}, {"Desaprovada", "rosa"}, ;
+                 {"Enviada", "amarelo"}}
 
     //--- Historico: a SZA inteira (todas as OS; com cOs, so ela) - todos os campos menos filial e hash
     //    do token, mais o evento pela mesma legenda da SZ1 (LEG "SZA") -> {aItens, aColunas}
@@ -1064,6 +1074,25 @@ Return ""
 Static Function AP_DESTRAVAR(cOs)
     UnLockByName("CNSAPR_" + AllTrim(cOs), .T., .F.)
 Return
+
+/*/{Protheus.doc} AP_IPREQ
+IP de quem chamou o REST: X-Forwarded-For / X-Real-IP, senao oRest:getClientIP().
+/*/
+Static Function AP_IPREQ()
+    Local jHead  := oRest:getHeaderRequest()
+    Local aNomes := {}
+    Local cIp    := ""
+    Local nI     := 0
+    If ValType(jHead) == "J" .Or. ValType(jHead) == "O"
+        aNomes := jHead:GetNames()
+        For nI := 1 To Len(aNomes)
+            If (Lower(aNomes[nI]) == "x-forwarded-for" .Or. Lower(aNomes[nI]) == "x-real-ip") .And. ;
+                    !Empty(jHead[aNomes[nI]]) .And. Empty(cIp)
+                cIp := AllTrim(StrTokArr2(cValToChar(jHead[aNomes[nI]]), ",", .F.)[1])
+            EndIf
+        Next nI
+    EndIf
+Return If(Empty(cIp), AllTrim(cValToChar(oRest:getClientIP())), cIp)
 
 /*/{Protheus.doc} AP_TXT
 Texto de um JsonObject (vazio se nao veio).
@@ -1391,6 +1420,8 @@ User Function CNSAP_API() As Logical
         Return AP_ERRO(400, "Informe os e trans (PRE, PRR, APR, REC, ENV ou DES).")
     EndIf
     jDados["motivo"] := AP_TXT(jQuery, "motivo")
+    // IP de quem aprovou/recusou pelo portal (Z1_APVIP / ZA_IP).
+    jDados["ip"]     := AP_IPREQ()
 
     aRet := U_CNSAPR(cTrans, cOs, If(cTrans $ "PRE|PRR", "M", If(cTrans == "ENV", "", "I")), jDados)
     If !aRet[1]
@@ -1466,11 +1497,7 @@ User Function CNSAAP_POST() As Logical
     Local cDecisao := Upper(AP_TXT(jQuery, "decisao"))
     Local aCns     := U_CNSAPR("CNS", AP_TXT(jQuery, "token"))
     Local jDados   := JsonObject():New()
-    Local jHead    := oRest:getHeaderRequest()
-    Local aNomes   := {}
-    Local aIps     := {}
     Local aRet     := {}
-    Local nI       := 0
     Local oJson    := JsonObject():New()
 
     oRest:setKeyHeaderResponse("Content-Type", "application/json")
@@ -1484,20 +1511,7 @@ User Function CNSAAP_POST() As Logical
     jDados["motivo"] := AP_TXT(jQuery, "motivo")
     // Token reconferido dentro da trava (APR/REC W).
     jDados["token"]  := AP_TXT(jQuery, "token")
-    jDados["ip"]     := ""
-    If ValType(jHead) == "J" .Or. ValType(jHead) == "O"
-        aNomes := jHead:GetNames()
-        For nI := 1 To Len(aNomes)
-            If (Lower(aNomes[nI]) == "x-forwarded-for" .Or. Lower(aNomes[nI]) == "x-real-ip") .And. ;
-                    !Empty(jHead[aNomes[nI]]) .And. Empty(jDados["ip"])
-                aIps := StrTokArr2(cValToChar(jHead[aNomes[nI]]), ",", .F.)
-                jDados["ip"] := AllTrim(aIps[1])
-            EndIf
-        Next nI
-    EndIf
-    If Empty(jDados["ip"])
-        jDados["ip"] := AllTrim(cValToChar(oRest:getClientIP()))
-    EndIf
+    jDados["ip"]     := AP_IPREQ()
 
     aRet := U_CNSAPR(cDecisao, aCns[3]["os"], "W", jDados)
     // Pagina publica: so mensagem conhecida vai pro cliente; o resto (erro de gravacao) fica no log.
