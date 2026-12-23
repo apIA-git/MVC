@@ -3165,6 +3165,8 @@ Static Function CH_EMAIL(cTipo, cPara, cIdCh, x1, x2, x3, x4)
     Local cDescricao  := ""
     Local cDataPadrao := DToC(Date())
     Local cCliLinha   := ""
+    Local aCco        := {}
+    Local lEnviou     := .F.
     Local nI          := 0
 
     Do Case
@@ -3304,7 +3306,20 @@ Static Function CH_EMAIL(cTipo, cPara, cIdCh, x1, x2, x3, x4)
         Return .F.
     EndIf
 
-Return CH_ENVIAREMAIL(cPara, cAssMail, cHtml, "apia@apia.com.br")
+    lEnviou := CH_ENVIAREMAIL(cPara, cAssMail, cHtml, "apia@apia.com.br")
+
+    // Todo e-mail de chamado que chegou a um tecnico (designacao, troca, interacao, encerramento):
+    // copia de controle para o MV_CNSACCO, com o mesmo conteudo. So se o do tecnico saiu.
+    If lEnviou .And. CH_EHTECNICO(cPara)
+        aCco := StrTokArr2(AllTrim(SuperGetMV("MV_CNSACCO", .F., "")), ";", .F.)
+        For nI := 1 To Len(aCco)
+            If !Empty(AllTrim(aCco[nI])) .And. !(Lower(AllTrim(aCco[nI])) == Lower(AllTrim(cPara)))
+                CH_ENVIAREMAIL(AllTrim(aCco[nI]), cAssMail, cHtml, "apia@apia.com.br")
+            EndIf
+        Next nI
+    EndIf
+
+Return lEnviou
 
 /*/{Protheus.doc} CH_EMAILJAPROCESSADO
 Verifica se um e-mail (pelo Id do Graph) ja gerou um chamado, usado como
@@ -3760,6 +3775,29 @@ Layout de e-mail (CH_HTMLEMAIL) para fora do namespace - cnslib e CNSA004.
 /*/
 User Function CH_HTMLPUB(cIdCh, cAlerta, cNome, cIntro, aLinhas, cTituloTexto, cTexto, cObs)
 Return CH_HTMLEMAIL(cIdCh, cAlerta, cNome, cIntro, aLinhas, cTituloTexto, cTexto, cObs)
+
+/*/{Protheus.doc} CH_EHTECNICO
+E-mail de um tecnico? Confere contra cada endereco do AA1_EMAIL (pode ter varios, separados por ; ou ,).
+Usado na copia de controle (MV_CNSACCO).
+/*/
+Static Function CH_EHTECNICO(cEmail)
+    Local cAlias := ""
+    Local lTec   := .F.
+    cEmail := Upper(AllTrim(cValToChar(cEmail)))
+    If Empty(cEmail)
+        Return .F.
+    EndIf
+    cAlias := GetNextAlias()
+    BeginSql Alias cAlias
+        SELECT COUNT(*) QTD
+        FROM %Table:AA1% AA1
+        WHERE AA1_FILIAL = %xFilial:AA1%
+          AND ';' || UPPER(REPLACE(REPLACE(AA1_EMAIL, ',', ';'), ' ', '')) || ';' LIKE '%;' || %Exp:cEmail% || ';%'
+          AND %NotDel%
+    EndSql
+    lTec := (cAlias)->QTD > 0
+    (cAlias)->(DbCloseArea())
+Return lTec
 
 /*/{Protheus.doc} CH_MAILPUB
 Envio via Graph (CH_ENVIAREMAIL) para fora do namespace - cnslib e CNSA004.

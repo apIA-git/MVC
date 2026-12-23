@@ -1404,9 +1404,18 @@ User Function CNSOUTL(cAcao, x1, x2, x3, x4, x5, x6)
         cValor := If(x3 == "Cancelado", "Agendamento cancelado", If(x3 == "Alterado", "Agendamento alterado", "Novo agendamento"))
         If !Empty(cEmail)
             // Assunto: "Agendamento (Novo): CLIENTE-LOJA | PROJETO | LOCAL" (sem acento - sendMail).
-            apia.cnsa001.U_CH_MAILPUB(cEmail, FwNoAccent("Agendamento (" + x3 + "): " + aAg[AG_RESUMO]), ;
-                apia.cnsa001.U_CH_HTMLPUB(aAg[AG_IDCH], cValor, AllTrim(Posicione("AA1", 1, xFilial("AA1") + cTec, "AA1_NOMTEC")), ;
-                    x4, aAg[AG_LINHAS], "", "", ""))
+            cUrl  := FwNoAccent("Agendamento (" + x3 + "): " + aAg[AG_RESUMO])
+            cValor := apia.cnsa001.U_CH_HTMLPUB(aAg[AG_IDCH], cValor, AllTrim(Posicione("AA1", 1, xFilial("AA1") + cTec, "AA1_NOMTEC")), ;
+                    x4, aAg[AG_LINHAS], "", "", "")
+            // Copia de controle (MV_CNSACCO): o mesmo aviso que chegou ao tecnico (novo, alterado, cancelado).
+            If apia.cnsa001.U_CH_MAILPUB(cEmail, cUrl, cValor)
+                aResp := StrTokArr2(StrTran(AllTrim(SuperGetMV("MV_CNSACCO", .F., "")), ",", ";"), ";", .F.)
+                For nI := 1 To Len(aResp)
+                    If "@" $ aResp[nI] .And. !(Lower(AllTrim(aResp[nI])) == Lower(AllTrim(cEmail)))
+                        apia.cnsa001.U_CH_MAILPUB(AllTrim(aResp[nI]), cUrl, cValor)
+                    EndIf
+                Next nI
+            EndIf
         EndIf
 
     //--- Grava o id do evento no SZ6 recem-gravado ----------------------------
