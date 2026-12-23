@@ -1279,9 +1279,11 @@ User Function CNSOUTL(cAcao, x1, x2, x3, x4, x5, x6)
                 lConv := Upper(AllTrim(xQry["a03ConvCli"])) == "S"
             EndIf
         EndIf
-        // Modo teste de e-mail (MV_CNSATST = .T.): cliente nao e convidado. Desligado: convite real.
+        // Modo teste de e-mail: cliente nao e convidado. Fora de producao (MV_CNSAAMB diferente de PRD) sempre;
+        // em producao so com MV_CNSATST = .T. Desligado: convite real.
         xQry := SuperGetMV("MV_CNSATST", .F., .F.)
-        If If(ValType(xQry) == "L", xQry, Upper(AllTrim(cValToChar(xQry))) $ "S|T|.T.")
+        If If(ValType(xQry) == "L", xQry, Upper(AllTrim(cValToChar(xQry))) $ "S|T|.T.") .Or. ;
+                Upper(AllTrim(SuperGetMV("MV_CNSAAMB", .F., ""))) != "PRD"
             lConv := .F.
         EndIf
         If Upper(AllTrim(OUTL_CPO(oSZ6, "Z6_INTERNO"))) == "NAO" .And. lConv
