@@ -645,7 +645,7 @@ Consultas usadas em mais de um lugar - uma opcao por Case.
   TAREFA (cProjeto, cTarefa)   -> descricao da tarefa (AF9), mesma regra do OS_NOMETAREFA (CNSA002)
   ATIVIDADE (cIdCh)            -> {tem interacao (ZA2), tem OS (SZ1)} do chamado
   PRD       ()                 -> .T. no ambiente de producao (MV_CNSAAMB = PRD) - trava provisoria da inclusao
-  TESTE     ()                 -> .T. com o modo teste de e-mail ligado (MV_CNSATST logico = .T.)
+  TESTE     ()                 -> .T. com o modo teste de e-mail ligado (fora de PRD sempre; em PRD MV_CNSATST = .T.)
 /*/
 Static Function CH_CONSULTA(cTipo, x1, x2)
     Local xRet     := Nil
@@ -657,9 +657,11 @@ Static Function CH_CONSULTA(cTipo, x1, x2)
 
     Do Case
     Case cTipo == "TESTE"
-        // MV_CNSATST: modo teste ligado com .T. (logico) ou S (caractere).
+        // Fora de producao (MV_CNSAAMB diferente de PRD) o modo teste fica sempre ligado; em producao vale o
+        // MV_CNSATST (.T. logico ou S caractere).
         xRet := SuperGetMV("MV_CNSATST", .F., .F.)
-        xRet := If(ValType(xRet) == "L", xRet, Upper(AllTrim(cValToChar(xRet))) $ "S|T|.T.")
+        xRet := If(ValType(xRet) == "L", xRet, Upper(AllTrim(cValToChar(xRet))) $ "S|T|.T.") .Or. ;
+            Upper(AllTrim(SuperGetMV("MV_CNSAAMB", .F., ""))) != "PRD"
 
     Case cTipo == "PRD"
         xRet := Upper(AllTrim(SuperGetMV("MV_CNSAAMB", .F., ""))) == "PRD"
