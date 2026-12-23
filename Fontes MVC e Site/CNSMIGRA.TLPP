@@ -36,6 +36,20 @@ User Function CNSMIGRA() As Logical
         oResp["log"]     := MG("APRHIST")
         Return oRest:setStatusResponse(200, oResp:ToJson())
     EndIf
+    // Plano de rollback: script MySQL para o legado (so gera o texto, nao grava nada).
+    If ValType(oCorpo["acao"]) == "C" .And. oCorpo["acao"] == "rollback"
+        If ValType(oCorpo["corte"]) != "C" .Or. Len(AllTrim(oCorpo["corte"])) != 8
+            oResp["erro"] := "Informe a data de corte (AAAAMMDD)."
+            Return oRest:setStatusResponse(400, oResp:ToJson())
+        EndIf
+        aRet := MG("ROLLBACK", AllTrim(oCorpo["corte"]))
+        oResp["sucesso"]   := .T.
+        oResp["script"]    := U_CNSOUTL("UTF8", aRet[1])
+        oResp["chamados"]  := aRet[2]
+        oResp["pulados"]   := aRet[3]
+        oResp["anotacoes"] := aRet[4]
+        Return oRest:setStatusResponse(200, oResp:ToJson())
+    EndIf
     If ValType(oCorpo["chamados"]) != "C" .Or. ValType(oCorpo["anotacoes"]) != "C"
         oResp["erro"] := "Envie os campos chamados e anotacoes com o conteudo dos CSVs."
         Return oRest:setStatusResponse(400, oResp:ToJson())
@@ -92,6 +106,9 @@ Migracao - uma opcao por Case.
   RESUMO   (cDescricaoCsv)               -> comeco da descricao em texto puro, no tamanho do ZA1_ANOT
   APRHIST  ()                            -> aLog: Z1_APROVAD/ZA_APROVAD -> Z1_APRHIST/ZA_APRHIST (itens 105/107)
   CHAVES   (cIdCh)                       -> anotacoes ja gravadas do chamado (recarga sem duplicar)
+  ROLLBACK (cCorte AAAAMMDD)             -> script MySQL de volta ao legado (helpdesk.chamados/anotacoes)
+  SQL      (cTexto)                      -> texto entre aspas para o MySQL (NULL se vazio)
+  TECLEG   (cCodTec)                     -> id do responsavel no legado (de-para do migracao_helpdesk.sql, ao contrario)
 /*/
 Static Function MG(cOp, x1, x2)
 
@@ -115,6 +132,10 @@ Static Function MG(cOp, x1, x2)
     Local nAn      := 0
     Local aLinhas  := {}
     Local oChave   := Nil
+    Local aTec     := {}
+    Local cSql     := ""
+    Local cIdLeg   := ""
+    Local cEstado  := ""
 
     Do Case
     Case cOp == "IMPORTAR"
@@ -385,6 +406,116 @@ Static Function MG(cOp, x1, x2)
             xRet := (cAlias)->ZA1_IDCH
         EndIf
         (cAlias)->(DbCloseArea())
+
+    //--- Plano de rollback: o que o CNSHUB gravou a partir do corte volta para o MySQL do legado.
+    // Chamado novo = INSERT (id = ZA1_IDCH); chamado que veio do legado (ZA1_MAILID "LEGADO-<id>") = UPDATE do
+    // estado/responsavel; interacao (ZA2 com chamado) = INSERT em anotacoes (sequencia e AUTO_INCREMENT no legado).
+    // Status -> estado do legado: 4 Pend. Apia = 1, 5 Pend. Cliente = 4, 6 Fechado = 2; 1/2/3 (sem equivalente) = 1.
+    Case cOp == "ROLLBACK"
+        cSql := "-- Rollback CNSHUB -> helpdesk (legado). Gerado em " + DToC(Date()) + " " + Time() + ;
+            " - corte " + x1 + CRLF + "-- Rodar no MySQL do legado (HeidiSQL). Chamado com id ja existente da erro: conferir antes." + ;
+            CRLF + "USE helpdesk;" + CRLF + "START TRANSACTION;" + CRLF + CRLF + "-- 1) Chamados novos (criados no CNSHUB)" + CRLF
+        cAlias := GetNextAlias()
+        BeginSql Alias cAlias
+            SELECT R_E_C_N_O_ RECNO
+            FROM %Table:ZA1% ZA1
+            WHERE ZA1_FILIAL = %xFilial:ZA1%
+              AND ZA1_MAILID NOT LIKE 'LEGADO-%'
+              AND ZA1_DATA >= %Exp:x1%
+              AND %NotDel%
+            ORDER BY ZA1_IDCH
+        EndSql
+        While !(cAlias)->(Eof())
+            ZA1->(DbGoTo((cAlias)->RECNO))
+            cEstado := MG("ESTADO", ZA1->ZA1_STATUS)
+            cSql += "INSERT INTO chamados (id, enviado_de, host, assunto, loja_cliente, nome_cliente, responsavel, " + ;
+                "data_abertura, estado, data_fechamento, projeto, tarefa, revisao, descricao) VALUES (" + ;
+                cValToChar(Val(ZA1->ZA1_IDCH)) + ", " + MG("SQL", If(Empty(ZA1->ZA1_EMAIL), "CNSHUB", ZA1->ZA1_EMAIL)) + ", 'CNSHUB', " + ;
+                MG("SQL", ZA1->ZA1_ASSUNT) + ", " + ;
+                If(Empty(ZA1->ZA1_CLIENT), "NULL", MG("SQL", PadR(AllTrim(ZA1->ZA1_LOJA), 2) + AllTrim(ZA1->ZA1_CLIENT))) + ", " + ;
+                MG("SQL", ZA1->ZA1_NOME) + ", " + MG("TECLEG", ZA1->ZA1_CONSUL) + ", " + ;
+                MG("SQL", DToS(ZA1->ZA1_DATA)) + ", " + cEstado + ", " + ;
+                If(cEstado == "2", MG("SQL", DToS(ZA1->ZA1_MOD)), "NULL") + ", " + ;
+                MG("SQL", ZA1->ZA1_PROJ) + ", " + MG("SQL", ZA1->ZA1_TAREFA) + ", " + ;
+                If(Empty(ZA1->ZA1_PROJ), "NULL", MG("SQL", Posicione("AF8", 1, xFilial("AF8") + ZA1->ZA1_PROJ, "AF8_REVISA"))) + ", " + ;
+                MG("SQL", ZA1->ZA1_ANOT) + ");" + CRLF
+            nCh++
+            (cAlias)->(DbSkip())
+        EndDo
+        (cAlias)->(DbCloseArea())
+
+        cSql += CRLF + "-- 2) Chamados que vieram do legado e mudaram no CNSHUB (estado e responsavel)" + CRLF
+        cAlias := GetNextAlias()
+        BeginSql Alias cAlias
+            SELECT R_E_C_N_O_ RECNO
+            FROM %Table:ZA1% ZA1
+            WHERE ZA1_FILIAL = %xFilial:ZA1%
+              AND ZA1_MAILID LIKE 'LEGADO-%'
+              AND ZA1_MOD >= %Exp:x1%
+              AND %NotDel%
+            ORDER BY ZA1_IDCH
+        EndSql
+        While !(cAlias)->(Eof())
+            ZA1->(DbGoTo((cAlias)->RECNO))
+            cEstado := MG("ESTADO", ZA1->ZA1_STATUS)
+            cSql += "UPDATE chamados SET estado = " + cEstado + ", responsavel = " + MG("TECLEG", ZA1->ZA1_CONSUL) + ;
+                ", data_fechamento = " + If(cEstado == "2", MG("SQL", DToS(ZA1->ZA1_MOD)), "data_fechamento") + ;
+                " WHERE id = " + cValToChar(Val(SubStr(AllTrim(ZA1->ZA1_MAILID), 8))) + ";" + CRLF
+            nPulo++
+            (cAlias)->(DbSkip())
+        EndDo
+        (cAlias)->(DbCloseArea())
+
+        cSql += CRLF + "-- 3) Interacoes gravadas no CNSHUB" + CRLF
+        cAlias := GetNextAlias()
+        BeginSql Alias cAlias
+            SELECT ZA2.R_E_C_N_O_ RECNO, ZA1.ZA1_MAILID MAILID
+            FROM %Table:ZA2% ZA2
+            JOIN %Table:ZA1% ZA1 ON ZA1.ZA1_FILIAL = %xFilial:ZA1% AND ZA1.ZA1_IDCH = ZA2.ZA2_IDCH AND ZA1.%NotDel%
+            WHERE ZA2.ZA2_FILIAL = %xFilial:ZA2%
+              AND ZA2.ZA2_IDCH <> ' '
+              AND ZA2.ZA2_DATA >= %Exp:x1%
+              AND ZA2.%NotDel%
+            ORDER BY ZA2.ZA2_IDCH, ZA2.ZA2_IDGRID
+        EndSql
+        While !(cAlias)->(Eof())
+            ZA2->(DbGoTo((cAlias)->RECNO))
+            cIdLeg := If(Left(AllTrim((cAlias)->MAILID), 7) == "LEGADO-", SubStr(AllTrim((cAlias)->MAILID), 8), ZA2->ZA2_IDCH)
+            cSql += "INSERT INTO anotacoes (chamado_id, data_anotacao, hora_anotacao, inserido_por, descricao) VALUES (" + ;
+                cValToChar(Val(cIdLeg)) + ", " + MG("SQL", DToS(ZA2->ZA2_DATA)) + ", " + ;
+                MG("SQL", PadR(If(Empty(ZA2->ZA2_HORA), "00:00", AllTrim(ZA2->ZA2_HORA)), 5)) + ", " + ;
+                MG("SQL", Left(If(Empty(ZA2->ZA2_CONSUL), "CNSHUB", AllTrim(Posicione("AA1", 1, xFilial("AA1") + ZA2->ZA2_CONSUL, "AA1_NOMTEC"))), 50)) + ", " + ;
+                MG("SQL", If(Empty(ZA2->ZA2_DESCRI), "-", ZA2->ZA2_DESCRI)) + ");" + CRLF
+            nAn++
+            (cAlias)->(DbSkip())
+        EndDo
+        (cAlias)->(DbCloseArea())
+
+        cSql += CRLF + "COMMIT;" + CRLF + "-- Chamados novos: " + cValToChar(nCh) + " | atualizados: " + cValToChar(nPulo) + ;
+            " | anotacoes: " + cValToChar(nAn) + CRLF
+        xRet := {cSql, nCh, nPulo, nAn}
+
+    Case cOp == "ESTADO"
+        xRet := If(AllTrim(x1) == "6", "2", If(AllTrim(x1) == "5", "4", "1"))
+
+    Case cOp == "SQL"
+        cTxt := AllTrim(cValToChar(x1))
+        If Empty(cTxt)
+            xRet := "NULL"
+        Else
+            xRet := "'" + StrTran(StrTran(StrTran(cTxt, "\", "\\"), "'", "''"), Chr(0), "") + "'"
+        EndIf
+
+    Case cOp == "TECLEG"
+        // id legado -> AA1_CODTEC (mesma lista do migracao_helpdesk.sql, bloco 3.0)
+        aTec := {{1,"000016"},{2,"000109"},{3,"000048"},{4,"000020"},{6,"000054"},{7,"000064"},{8,"000001"},{9,"000042"}, ;
+            {10,"000089"},{11,"000004"},{12,"000027"},{13,"000102"},{14,"000069"},{15,"000074"},{16,"000010"},{17,"000033"}, ;
+            {18,"000039"},{19,"000021"},{20,"000090"},{21,"000106"},{22,"000112"},{23,"000095"},{24,"000104"},{25,"000050"}, ;
+            {26,"000024"},{28,"000022"},{29,"000029"},{30,"000085"},{32,"000110"},{33,"000120"},{34,"000108"},{35,"000121"}, ;
+            {36,"000115"},{37,"000096"},{38,"000073"},{39,"000125"},{40,"000126"},{42,"000077"},{44,"000132"},{45,"000133"}, ;
+            {46,"000135"},{47,"000137"},{48,"000138"},{49,"000139"},{50,"000060"},{51,"000140"}}
+        nI   := AScan(aTec, {|a| a[2] == AllTrim(x1)})
+        xRet := If(Empty(x1) .Or. nI == 0, "NULL", cValToChar(aTec[nI][1]))
 
     EndCase
 
