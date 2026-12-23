@@ -1718,11 +1718,11 @@ User Function CNSOUTL(cAcao, x1, x2, x3, x4, x5, x6)
     Case cAcao == "NAOCOBRA"
         xRet := CNS001_AGENDANAOCOBRA(x1, x2, x3, x4, x5, x6)
 
-    //--- OS tem agendamento (SZ6)? O inverso do Z6_TEMOS (CNS003TemOS) ----------
+    //--- Quantos agendamentos (SZ6) a OS tem? O inverso do Z6_TEMOS (CNS003TemOS) -
     // Mesma regra: tecnico + data + horario inicial e final com tolerancia de 15 min.
-    // x1 tecnico, x2 data AAAAMMDD, x3 hora inicial, x4 hora final -> "1" tem / "2" nao tem.
+    // x1 tecnico, x2 data AAAAMMDD, x3 hora inicial, x4 hora final -> quantidade (0 = nenhum).
     Case cAcao == "TEMAGENDA"
-        xRet := "2"
+        xRet := 0
         // OS sem hora valida nao casa (senao casaria com agenda sem hora, ex.: ferias).
         If CNS001_AGENDANAOCOBRA_MIN(x3) >= 0 .And. CNS001_AGENDANAOCOBRA_MIN(x4) >= 0
             cAlias := GetNextAlias()
@@ -1738,8 +1738,7 @@ User Function CNSOUTL(cAcao, x1, x2, x3, x4, x5, x6)
                 If CNS001_AGENDANAOCOBRA_MIN((cAlias)->Z6_HMINI) >= 0 .And. CNS001_AGENDANAOCOBRA_MIN((cAlias)->Z6_HMFIM) >= 0 .And. ;
                         Abs(CNS001_AGENDANAOCOBRA_MIN((cAlias)->Z6_HMINI) - CNS001_AGENDANAOCOBRA_MIN(x3)) <= 15 .And. ;
                         Abs(CNS001_AGENDANAOCOBRA_MIN((cAlias)->Z6_HMFIM) - CNS001_AGENDANAOCOBRA_MIN(x4)) <= 15
-                    xRet := "1"
-                    Exit
+                    xRet++
                 EndIf
                 (cAlias)->(DbSkip())
             EndDo

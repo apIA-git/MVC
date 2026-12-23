@@ -224,6 +224,14 @@ Static Function OS_PREVALIDA(p_oModel)
     Local nMin      := 0
     Local nI        := 0
 
+    // Valor da hora como o sistema antigo: preco atual (A7_PRECO01) da amarracao cliente x servico (SA7).
+    // So na inclusao (tela, portal e copia); no alterar a OS mantem o valor gravado. Sem SA7 fica 0.
+    If p_oModel:GetOperation() == 3 .And. Empty(oModelSZ1:GetValue("Z1_VLRHR"))
+        oModelSZ1:LoadValue("Z1_VLRHR", Posicione("SA7", 1, xFilial("SA7") + ;
+            PadR(AllTrim(oModelSZ1:GetValue("Z1_CLI")), TamSX3("A7_CLIENTE")[1]) + ;
+            PadR(AllTrim(oModelSZ1:GetValue("Z1_LOJA")), TamSX3("A7_LOJA")[1]) + ;
+            PadR(AllTrim(oModelSZ1:GetValue("Z1_TIPO")), TamSX3("A7_PRODUTO")[1]), "A7_PRECO01"))
+    EndIf
     // Chamado TOTVS so com Chamado Cliente ou Chamado Apia (gravacao da aprovacao nao barra).
     If (p_oModel:GetOperation() == 3 .Or. p_oModel:GetOperation() == 4) .And. ;
             !(Type("__lA02Interno") == "L" .And. __lA02Interno) .And. !Empty(oModelSZ1:GetValue("Z1_CHTOTVS")) .And. ;
@@ -401,7 +409,7 @@ Static Function OS_NUCLEOCOPIAR(cOsOrigem)
     Local cOsNova    := ""
     Local aFixos     := {"Z1_OS", "Z1_FILIAL", "Z1_DTDIGIT", "Z1_APRHIST", "Z1_APROVAD", "Z1_FATURAR", ;
         "Z1_APVDOR", "Z1_APVMAIL", "Z1_APVIP", "Z1_APVDATA", "Z1_APVHORA", ;
-        "D_E_L_E_T_", "R_E_C_N_O_", "R_E_C_D_E_L_"}
+        "Z1_VLRHR", "D_E_L_E_T_", "R_E_C_N_O_", "R_E_C_D_E_L_"}
     Local oModel     := Nil
     Local oModelSZ1  := Nil
     Local lOk        := .F.
@@ -1554,9 +1562,9 @@ User Function OS_APILISTAR() As Logical
             oLinha := JsonObject():New()
             oLinha['os']             := cOsAtual
             oLinha['dtDigitacao']    := OS_DATAISO((cAlias)->Z1_DTDIGIT)
-            // Tem Agenda: o inverso do Z6_TEMOS da Agenda (1 tem / 2 nao tem) - tecnico + data + horario (15 min).
-            oLinha['temAgenda']      := Val(U_CNSOUTL("TEMAGENDA", cTecAtual, StrTran(OS_DATAISO((cAlias)->Z1_DTOS), "-", ""), ;
-                AllTrim((cAlias)->Z1_HRINI), AllTrim((cAlias)->Z1_HRFIM)))
+            // Agendamentos da OS: o inverso do Z6_TEMOS da Agenda - tecnico + data + horario (15 min).
+            oLinha['qtdAgendas']     := U_CNSOUTL("TEMAGENDA", cTecAtual, StrTran(OS_DATAISO((cAlias)->Z1_DTOS), "-", ""), ;
+                AllTrim((cAlias)->Z1_HRINI), AllTrim((cAlias)->Z1_HRFIM))
             oLinha['codCliente']     := cCliAtual
             oLinha['lojaCliente']    := cLojaAtual
             oLinha['nomeCliente']    := OS_NOMECLI(cCliAtual, cLojaAtual)
@@ -2303,7 +2311,7 @@ Chamados da OS - um por vez (Z1_IDCH = o atual); os anteriores saem das interaco
   PARAM   (jQuery)                 "chamados" (CSV) ou "chamado" -> {lVeio, aCodigos}
   VALIDAR (cOs, aCh, cCli, cLoja)  "" ou a mensagem (um chamado so, do mesmo cliente/loja)
   DESCRICAO (cOs)                  OS com chamado e descricao vazia (ou a automatica): grava
-                                   "Referente ao(s) chamado(s) #..." com todos os chamados da OS
+                                   "Referente ao(s) chamado(s): 27563 Verifique..." (igual ao sistema antigo)
 /*/
 Static Function OS_ZA3(cAcao, x1, x2, x3, x4)
     Local xRet   := Nil
@@ -2312,6 +2320,7 @@ Static Function OS_ZA3(cAcao, x1, x2, x3, x4)
     Local cAlias := ""
     Local cCod   := ""
     Local cOs    := ""
+    Local cNum   := ""
     Local nI     := 0
 
     Do Case
@@ -2375,12 +2384,16 @@ Static Function OS_ZA3(cAcao, x1, x2, x3, x4)
             cCod := U_CNSOUTL("TEXTOPURO", OS_SEPARAINTERACOES(SZ1->Z1_SERV)[1])
             If Empty(cCod) .Or. Left(cCod, 12) == "Referente ao"
                 aCh  := OS_ZA3("LER", cOs, SZ1->Z1_IDCH)
-                cCod := If(Len(aCh) == 1, "Referente ao chamado ", "Referente aos chamados ")
-                ZA1->(DbSetOrder(1))
+                // Igual ao sistema antigo (busca por numero acha OS antigas e novas): numero sem zeros e sem "#".
+                cCod := "Referente ao(s) chamado(s): "
                 For nI := 1 To Len(aCh)
-                    cCod += If(nI > 1, ", ", "") + "#" + aCh[nI] + ;
-                        If(ZA1->(DbSeek(xFilial("ZA1") + aCh[nI])), " - " + AllTrim(ZA1->ZA1_ASSUNT), "")
+                    cNum := AllTrim(aCh[nI])
+                    While Len(cNum) > 1 .And. Left(cNum, 1) == "0"
+                        cNum := SubStr(cNum, 2)
+                    EndDo
+                    cCod += If(nI > 1, ", ", "") + cNum
                 Next nI
+                cCod += " Verifique a descricao completa no aplicativo suporte em [Dados para Ordem de Servico"
                 RecLock("SZ1", .F.)
                     SZ1->Z1_SERV := cCod + OS_BLOCOSINTERACAO(SZ1->Z1_SERV)
                 SZ1->(MsUnlock())
