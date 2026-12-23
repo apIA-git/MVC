@@ -166,7 +166,7 @@ Static Function OS_MONTARMODEL(nOperAtivar, bTela)
         If nOperAtivar == 3
             l_oModel:GetModel("SZ1MASTER"):LoadValue("Z1_OS", OS_PROXIMONUM())
             // Hora da digitacao (a data vem do dicionario).
-            l_oModel:GetModel("SZ1MASTER"):LoadValue("Z1_HRDIGIT", Left(Time(), 5))
+            l_oModel:GetModel("SZ1MASTER"):LoadValue("Z1_HRDIGIT", OS_HORACAMPO(Left(Time(), 5), "Z1_HRDIGIT"))
             // Analista = tecnico do usuario logado (pode trocar na tela).
             cTec := AllTrim(Posicione("AA1", 4, xFilial("AA1") + __cUserId, "AA1_CODTEC"))
             If !Empty(cTec)
@@ -232,10 +232,30 @@ Static Function OS_PREVALIDA(p_oModel)
             PadR(AllTrim(oModelSZ1:GetValue("Z1_LOJA")), TamSX3("A7_LOJA")[1]) + ;
             PadR(AllTrim(oModelSZ1:GetValue("Z1_TIPO")), TamSX3("A7_PRODUTO")[1]), "A7_PRECO01"))
     EndIf
-    // Chamado TOTVS so com Chamado Cliente ou Chamado Apia (gravacao da aprovacao nao barra).
+    // Campos gravados como no sistema antigo (incluir/alterar; a gravacao da aprovacao nao mexe).
+    If (p_oModel:GetOperation() == 3 .Or. p_oModel:GetOperation() == 4) .And. !(Type("__lA02Interno") == "L" .And. __lA02Interno)
+        // Descricao obrigatoria (Memo nao fica nulo). Com chamado Apia o texto automatico entra depois de gravar (OS_ZA3 DESCRICAO).
+        If Empty(AllTrim(oModelSZ1:GetValue("Z1_SERV"))) .And. Empty(oModelSZ1:GetValue("Z1_IDCH"))
+            p_oModel:SetErrorMessage("SZ1MASTER", "Z1_SERV", "SZ1", "Z1_SERV", "CNSA002", "Informe a descricao da OS.")
+            Return .F.
+        EndIf
+        // Sem chamado do cliente o legado grava "0".
+        If Empty(oModelSZ1:GetValue("Z1_CHPSD"))
+            oModelSZ1:LoadValue("Z1_CHPSD", "0")
+        EndIf
+        // Revisao sempre preenchida: a atual do projeto (AF8_REVISA) quando nao veio.
+        If !Empty(oModelSZ1:GetValue("Z1_PROJET")) .And. Empty(oModelSZ1:GetValue("Z1_REVISA"))
+            oModelSZ1:LoadValue("Z1_REVISA", Posicione("AF8", 1, xFilial("AF8") + oModelSZ1:GetValue("Z1_PROJET"), "AF8_REVISA"))
+        EndIf
+        // Previsto: o legado grava "S".
+        If Empty(oModelSZ1:GetValue("Z1_PREVIST"))
+            oModelSZ1:LoadValue("Z1_PREVIST", "S")
+        EndIf
+    EndIf
+    // Chamado TOTVS so com Chamado Cliente ou Chamado Apia (gravacao da aprovacao nao barra). "0" = sem chamado do cliente.
     If (p_oModel:GetOperation() == 3 .Or. p_oModel:GetOperation() == 4) .And. ;
             !(Type("__lA02Interno") == "L" .And. __lA02Interno) .And. !Empty(oModelSZ1:GetValue("Z1_CHTOTVS")) .And. ;
-            Empty(oModelSZ1:GetValue("Z1_IDCH")) .And. Empty(oModelSZ1:GetValue("Z1_CHPSD"))
+            Empty(oModelSZ1:GetValue("Z1_IDCH")) .And. OS_SEMCHCLI(oModelSZ1:GetValue("Z1_CHPSD"))
         p_oModel:SetErrorMessage("SZ1MASTER", "Z1_CHTOTVS", "SZ1", "Z1_CHTOTVS", "CNSA002", "Chamado TOTVS exige Chamado Cliente ou Chamado Apia.")
         Return .F.
     EndIf
@@ -452,7 +472,7 @@ Static Function OS_NUCLEOCOPIAR(cOsOrigem)
         // LoadValue: o X3_VALID do Z1_OS quebra fora da tela.
         oModelSZ1:LoadValue("Z1_OS", cOsNova)
         oModelSZ1:SetValue("Z1_DTDIGIT", Date())
-        oModelSZ1:LoadValue("Z1_HRDIGIT", Left(Time(), 5))
+        oModelSZ1:LoadValue("Z1_HRDIGIT", OS_HORACAMPO(Left(Time(), 5), "Z1_HRDIGIT"))
         oModelSZ1:SetValue("Z1_APRHIST", "N")
         oModelSZ1:SetValue("Z1_APROVAD", "N")
         oModelSZ1:SetValue("Z1_FATURAR", "N")
@@ -660,7 +680,7 @@ Static Function OS_NUCLEOINCLUIR(jQuery)
         // LoadValue: o X3_VALID do Z1_OS quebra fora da tela.
         oModelSZ1:LoadValue("Z1_OS", cOs)
         oModelSZ1:SetValue("Z1_DTDIGIT", If(Empty(cDtDigit), Date(), STOD(StrTran(cDtDigit,"-",""))))
-        oModelSZ1:LoadValue("Z1_HRDIGIT", Left(Time(), 5))
+        oModelSZ1:LoadValue("Z1_HRDIGIT", OS_HORACAMPO(Left(Time(), 5), "Z1_HRDIGIT"))
         oModelSZ1:SetValue("Z1_CLI",     cCli)
         oModelSZ1:SetValue("Z1_LOJA",    cLoja)
         oModelSZ1:SetValue("Z1_USR",     AllTrim(OS_LERJSONTXT(jQuery,"usuario")))
@@ -1104,6 +1124,10 @@ Static Function OS_HHMM(cHora)
         cRet := Left(cRet, 2) + ":" + Right(cRet, 2)
     EndIf
 Return cRet
+
+// Sem chamado do cliente: vazio ou "0" (o legado grava "0").
+Static Function OS_SEMCHCLI(cCh)
+Return Empty(AllTrim(cCh)) .Or. AllTrim(cCh) == "0"
 
 // "HH:MM" no tamanho do campo (sem ":" se couber menos de 5) - senao FWNOWIDTH.
 // Numero (horas decimais, ex.: 5.25) vira HHMM como o legado grava (ex.: Z1_HRTOT "0515").
@@ -1598,7 +1622,7 @@ User Function OS_APILISTAR() As Logical
             oLinha['revisao']        := AllTrim((cAlias)->Z1_REVISA)
             oLinha['tarefa']         := AllTrim((cAlias)->Z1_TAREFA)
             oLinha['nomeTarefa']     := OS_NOMETAREFA(cProjAtual, AllTrim((cAlias)->Z1_TAREFA), AllTrim((cAlias)->Z1_REVISA))
-            oLinha['chamadoHpsd']    := AllTrim((cAlias)->Z1_CHPSD)
+            oLinha['chamadoHpsd']    := If(OS_SEMCHCLI((cAlias)->Z1_CHPSD), "", AllTrim((cAlias)->Z1_CHPSD))
             oLinha['chamadoTotvs']   := AllTrim((cAlias)->Z1_CHTOTVS)
             oLinha['chamado']        := AllTrim((cAlias)->Z1_IDCH)
             oLinha['chamados']       := OS_ZA3("LER", cOsAtual, (cAlias)->Z1_IDCH)
@@ -1965,7 +1989,7 @@ User Function OS_APILISTAINTERACOES() As Logical
 
         aSep   := OS_SEPARAINTERACOES(SZ1->Z1_SERV)
         // Chamado do cliente (Z1_CHPSD): o mesmo em todas as interacoes desta OS.
-        cChCli := AllTrim(SZ1->Z1_CHPSD)
+        cChCli := If(OS_SEMCHCLI(SZ1->Z1_CHPSD), "", AllTrim(SZ1->Z1_CHPSD))
 
         // OS sem chamado: a descricao vai como item unico.
         If Empty(AllTrim(SZ1->Z1_IDCH))
@@ -2462,7 +2486,7 @@ Static Function OS_EMAIL(cAcao, x1)
         If !Empty(SZ1->Z1_TAREFA)
             AAdd(xRet, {"Tarefa", U_CNSOUTL("TEXTO", OS_EMAIL("TAREFA"))})
         EndIf
-        If !Empty(SZ1->Z1_CHPSD)
+        If !OS_SEMCHCLI(SZ1->Z1_CHPSD)
             AAdd(xRet, {"Chamado Cliente", U_CNSOUTL("TEXTO", AllTrim(SZ1->Z1_CHPSD))})
         EndIf
         aCh := OS_ZA3("LER", AllTrim(SZ1->Z1_OS), AllTrim(SZ1->Z1_IDCH))
