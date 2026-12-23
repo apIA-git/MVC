@@ -1718,26 +1718,28 @@ User Function CNSOUTL(cAcao, x1, x2, x3, x4, x5, x6)
     Case cAcao == "NAOCOBRA"
         xRet := CNS001_AGENDANAOCOBRA(x1, x2, x3, x4, x5, x6)
 
-    //--- Quantos agendamentos (SZ6) a OS tem? O inverso do Z6_TEMOS (CNS003TemOS) -
-    // Mesma regra: tecnico + data + horario inicial e final com tolerancia de 15 min.
-    // x1 tecnico, x2 data AAAAMMDD, x3 hora inicial, x4 hora final -> quantidade (0 = nenhum).
+    //--- Quantos agendamentos (SZ6) a OS tem? O inverso do Z6_TEMOS (CNS003TemOS do Luiz) -----
+    // Regra do chefe: mesmo tecnico + mesmo cliente (e loja) + mesma data, horario inicial e final
+    // a ate 15 min para mais ou para menos. x1 tecnico, x2 cliente, x3 loja, x4 data AAAAMMDD,
+    // x5 hora inicial, x6 hora final -> quantidade (0 = nenhum). Hora invalida nao casa (ex.: ferias).
     Case cAcao == "TEMAGENDA"
         xRet := 0
-        // OS sem hora valida nao casa (senao casaria com agenda sem hora, ex.: ferias).
-        If CNS001_AGENDANAOCOBRA_MIN(x3) >= 0 .And. CNS001_AGENDANAOCOBRA_MIN(x4) >= 0
+        If CNS001_AGENDANAOCOBRA_MIN(x5) >= 0 .And. CNS001_AGENDANAOCOBRA_MIN(x6) >= 0
             cAlias := GetNextAlias()
             BeginSql Alias cAlias
-                SELECT Z6_HMINI, Z6_HMFIM
+                SELECT Z6_LOJA, Z6_HMINI, Z6_HMFIM
                 FROM %Table:SZ6% SZ6
                 WHERE Z6_FILIAL  = %xFilial:SZ6%
                   AND Z6_TECNICO = %Exp:AllTrim(x1)%
-                  AND Z6_DTAGE   = %Exp:AllTrim(x2)%
+                  AND Z6_CLIENTE = %Exp:AllTrim(x2)%
+                  AND Z6_DTAGE   = %Exp:AllTrim(x4)%
                   AND %NotDel%
             EndSql
             While !(cAlias)->(Eof())
-                If CNS001_AGENDANAOCOBRA_MIN((cAlias)->Z6_HMINI) >= 0 .And. CNS001_AGENDANAOCOBRA_MIN((cAlias)->Z6_HMFIM) >= 0 .And. ;
-                        Abs(CNS001_AGENDANAOCOBRA_MIN((cAlias)->Z6_HMINI) - CNS001_AGENDANAOCOBRA_MIN(x3)) <= 15 .And. ;
-                        Abs(CNS001_AGENDANAOCOBRA_MIN((cAlias)->Z6_HMFIM) - CNS001_AGENDANAOCOBRA_MIN(x4)) <= 15
+                If (Empty(AllTrim(x3)) .Or. AllTrim((cAlias)->Z6_LOJA) == AllTrim(x3)) .And. ;
+                        CNS001_AGENDANAOCOBRA_MIN((cAlias)->Z6_HMINI) >= 0 .And. CNS001_AGENDANAOCOBRA_MIN((cAlias)->Z6_HMFIM) >= 0 .And. ;
+                        Abs(CNS001_AGENDANAOCOBRA_MIN((cAlias)->Z6_HMINI) - CNS001_AGENDANAOCOBRA_MIN(x5)) <= 15 .And. ;
+                        Abs(CNS001_AGENDANAOCOBRA_MIN((cAlias)->Z6_HMFIM) - CNS001_AGENDANAOCOBRA_MIN(x6)) <= 15
                     xRet++
                 EndIf
                 (cAlias)->(DbSkip())

@@ -299,7 +299,8 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
             EndIf
         EndIf
         If (nOper == MODEL_OPERATION_UPDATE .Or. nOper == MODEL_OPERATION_DELETE) .And. AP_SZ1(cOs)
-            cAntes := AllTrim(SZ1->Z1_APRHIST)
+            // Estado da OS; do legado (Z1_APRHIST em branco) vem o virtual pelo Z1_APROVAD.
+            cAntes := AP_EST()[1]
         EndIf
 
         Do Case
@@ -361,10 +362,15 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
                 For nI := 1 To Len(aCampos)
                     oSZ1:LoadValue(aCampos[nI], SZ1->(FieldGet(FieldPos(aCampos[nI]))))
                 Next nI
+                // OS do legado (Z1_APRHIST em branco): grava o estado virtual em vez do branco (Z1_APROVAD fica como esta).
+                If Empty(SZ1->Z1_APRHIST) .And. !Empty(cAntes)
+                    oSZ1:LoadValue("Z1_APRHIST", cAntes)
+                    oSZ1:LoadValue("Z1_APVTIPO", AP_VAL("Z1_APVTIPO", AP_EST()[2]))
+                EndIf
                 // OS enviada e sem resposta com mudanca no que o cliente ve: o link morre (linha na SZA na
                 // fase GRV) e a OS volta a "a enviar".
                 cInval := AP_MUDOU(oSZ1)
-                If AllTrim(SZ1->Z1_APRHIST) == "N" .And. !Empty(SZ1->Z1_ENVDT) .And. !Empty(cInval)
+                If cAntes == "N" .And. !Empty(SZ1->Z1_ENVDT) .And. !Empty(cInval)
                     oSZ1:LoadValue("Z1_ENVDT", AP_VAL("Z1_ENVDT", ""))
                     oSZ1:LoadValue("Z1_ENVHR", AP_VAL("Z1_ENVHR", ""))
                     oSZ1:LoadValue("Z1_OSENVCL", "N")
@@ -374,8 +380,8 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
             EndIf
             If !Empty(aReg)
                 oSZ1:LoadValue("Z1_APRHIST", aReg[1])
-                // Z1_APROVAD (legado): S so na aprovada; o fluxo fica no Z1_APRHIST.
-                oSZ1:LoadValue("Z1_APROVAD", If(AllTrim(aReg[1]) == "S", "S", "N"))
+                // Z1_APROVAD (legado S/N/A) pela traducao do Z1_APRHIST: S = S, A = A (aprovada auto), N/P/R = N.
+                oSZ1:LoadValue("Z1_APROVAD", If(AllTrim(aReg[1]) == "S" .Or. AllTrim(aReg[1]) == "A", AllTrim(aReg[1]), "N"))
                 oSZ1:LoadValue("Z1_APVTIPO", AP_VAL("Z1_APVTIPO", aReg[2]))
                 // Aprovacao manual (legado): S na pre-aprovacao interna (M), N nas demais.
                 If SZ1->(FieldPos("Z1_APVMAN")) > 0
@@ -631,7 +637,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
         If !AP_SZ1(cOs)
             Return aRet
         EndIf
-        cAntes := AllTrim(SZ1->Z1_APRHIST)
+        cAntes := AP_EST()[1]
         // CHECAR (antes de gravar a interacao): OS aprovada/recusada so o admin mexe. Nao grava nada.
         If AP_TXT(jDados, "etapa") == "CHECAR"
             If (cAntes == "S" .Or. cAntes == "R") .And. !AP_RESPMAN()
@@ -647,7 +653,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
                 Return {.F., cErro, "", ""}
             EndIf
             // Relida sob a trava: outro ja reabriu.
-            If !(AllTrim(SZ1->Z1_APRHIST) $ "S|R")
+            If Empty(AP_EST()[1]) .Or. !(AP_EST()[1] $ "S|R")
                 AP_DESTRAVAR(cOs)
                 Return aRet
             EndIf
@@ -721,7 +727,7 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
             Return aRet
         EndIf
         // Pela SZ1 primeiro (vale tambem pra OS do sistema antigo): link ja respondido = decidida (409).
-        If AllTrim(SZ1->Z1_APRHIST) $ "S|R|A" .And. !Empty(SZ1->Z1_APRHIST)
+        If !Empty(AP_EST()[1]) .And. AP_EST()[1] $ "S|R|A"
             Return {.F., "DECIDIDA", Nil}
         EndIf
         If !lUltima
@@ -770,13 +776,23 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
             If Left(AllTrim(SZA->ZA_DESCRI), 12) == "Desaprovada:"
                 Return {"Desaprovada", "rosa"}
             EndIf
+            // Estado da linha: ZA_APRHIST ou, em branco (linha do legado), o virtual pelo ZA_APROVAD (le, nao grava).
+            cNovo := AllTrim(SZA->ZA_APRHIST)
+            If Empty(cNovo) .And. SZA->(FieldPos("ZA_APROVAD")) > 0
+                cNovo := AllTrim(SZA->ZA_APROVAD)
+            EndIf
             // Linha do envio: fato fixo (pela data de hoje viraria "Prazo vencido" dias depois).
-            If AllTrim(SZA->ZA_APRHIST) == "N" .And. !Empty(SZA->ZA_ENVDT)
+            If cNovo == "N" .And. !Empty(SZA->ZA_ENVDT)
                 Return {"Enviada", "amarelo"}
             EndIf
-            xAlvo := {SZA->ZA_APRHIST, SZA->ZA_APVTIPO, If(AllTrim(SZA->ZA_APRHIST) == "N", "", SZA->ZA_DTREC), SZA->ZA_ENVDT}
+            xAlvo := {cNovo, SZA->ZA_APVTIPO, If(cNovo == "N", "", SZA->ZA_DTREC), SZA->ZA_ENVDT}
         EndIf
         aRet  := AP_LEGENDA(xAlvo)
+
+    //--- Estado virtual (OS do legado com Z1_APRHIST em branco): {cAprhist, cApvTipo, lVirtual}. Le, nao grava.
+    //    xAlvo = {Z1_APRHIST, Z1_APVTIPO, Z1_APROVAD, Z1_APVMAN}
+    Case cTrans == "VIRT"
+        aRet := AP_VIRTUAL(xAlvo[1], xAlvo[2], xAlvo[3], xAlvo[4])
 
     //--- Todas as legendas, na ordem - mesmos textos do AP_LEGENDA (o browse compara o texto)
     Case cTrans == "LEGS"
@@ -860,15 +876,27 @@ Static Function AP_GRAVAR(cOs, aSZ1, aSZA)
     Local nPosH  := AScan(aSZ1, {|x| x[1] == "Z1_APRHIST"})
     Private __lA02Interno := .T.
 
+    // OS do legado (Z1_APRHIST em branco) e a gravacao nao traz o estado (ex.: envio): persiste o virtual,
+    // senao a OS ficaria fora da aprovacao por prazo.
+    If nPosH == 0 .And. AP_SZ1(cOs) .And. Empty(SZ1->Z1_APRHIST) .And. !Empty(AP_EST()[1])
+        AAdd(aSZ1, {"Z1_APRHIST", AP_EST()[1]})
+        If nPos == 0
+            AAdd(aSZ1, {"Z1_APVTIPO", AP_EST()[2]})
+        EndIf
+        nPos  := AScan(aSZ1, {|x| x[1] == "Z1_APVTIPO"})
+        nPosH := AScan(aSZ1, {|x| x[1] == "Z1_APRHIST"})
+    EndIf
+
     // Aprovacao manual (Z1_APVMAN, como o legado): S se manual (I) ou pre-aprovacao interna (M), N nas demais
     // (link W, prazo D, reaberta/aguardando).
     If nPos > 0 .And. SZ1->(FieldPos("Z1_APVMAN")) > 0
         AAdd(aSZ1, {"Z1_APVMAN", If(!Empty(AllTrim(aSZ1[nPos][2])) .And. AllTrim(aSZ1[nPos][2]) $ "IM", "S", "N")})
     EndIf
 
-    // Z1_APROVAD (legado, S/N): S so quando o status da aprovacao (Z1_APRHIST) e S.
+    // Z1_APROVAD (legado S/N/A) pela traducao do Z1_APRHIST: S aprovada = S, A pre-aprovada = A (aprovada auto),
+    // N/P/R = N (nao aprovada).
     If nPosH > 0
-        AAdd(aSZ1, {"Z1_APROVAD", If(AllTrim(aSZ1[nPosH][2]) == "S", "S", "N")})
+        AAdd(aSZ1, {"Z1_APROVAD", If(AllTrim(aSZ1[nPosH][2]) == "S" .Or. AllTrim(aSZ1[nPosH][2]) == "A", AllTrim(aSZ1[nPosH][2]), "N")})
     EndIf
 
     // Erro de execucao vira retorno (transacao desfeita; quem chamou destrava a OS).
@@ -1069,7 +1097,7 @@ Static Function AP_PEGAR(cOs, cEstado, cMsg)
         // DbGoto no mesmo registro: estado como esta no banco (outra thread pode ter gravado).
         SZ1->(DbGoto(Recno()))
     EndIf
-    If !lAchou .Or. (!Empty(cEstado) .And. AllTrim(SZ1->Z1_APRHIST) != cEstado)
+    If !lAchou .Or. (!Empty(cEstado) .And. AP_EST()[1] != cEstado)
         AP_DESTRAVAR(cOs)
         Return cMsg
     EndIf
@@ -1140,26 +1168,61 @@ Static Function AP_HASH(cTexto)
 
 Return Lower(cRet)
 
+/*/{Protheus.doc} AP_VIRTUAL
+Estado da aprovacao da OS. Com Z1_APRHIST preenchido vale ele (nada e derivado); em branco (OS do legado)
+deriva do Z1_APROVAD: S = S (tipo I se Z1_APVMAN = S), A = A (nao requer aprovacao), N = N; Z1_APROVAD em
+branco = sem estado. So leitura.
+@return aRet  {cAprhist, cApvTipo, lVirtual}
+/*/
+Static Function AP_VIRTUAL(cHist, cTipo, cAprovad, cApvMan)
+    cHist    := AllTrim(cValToChar(cHist))
+    cAprovad := AllTrim(cValToChar(cAprovad))
+    If !Empty(cHist)
+        Return {cHist, AllTrim(cValToChar(cTipo)), .F.}
+    EndIf
+    Do Case
+    Case cAprovad == "S"
+        Return {"S", If(AllTrim(cValToChar(cApvMan)) == "S", "I", ""), .T.}
+    Case cAprovad == "A" .Or. cAprovad == "N"
+        Return {cAprovad, "", .T.}
+    EndCase
+Return {"", "", .F.}
+
+/*/{Protheus.doc} AP_EST
+Estado (virtual se preciso) da SZ1 posicionada.
+/*/
+Static Function AP_EST()
+Return AP_VIRTUAL(SZ1->Z1_APRHIST, SZ1->Z1_APVTIPO, SZ1->Z1_APROVAD, If(SZ1->(FieldPos("Z1_APVMAN")) > 0, SZ1->Z1_APVMAN, ""))
+
 /*/{Protheus.doc} AP_LEGENDA
-Legenda da OS (aba Legenda, primeira que casar). Prazo = envio + MV_CNSAPRZ. OS digitada antes
-de MV_CNSAINI segue o significado antigo ("A" aprovada, N com envio = enviada pelo sistema antigo).
-@param  aDados  {cAprovad, cApvTipo, xApvData, xEnvDt, xDtDigit}
+Legenda da OS (aba Legenda, primeira que casar). Prazo = envio + MV_CNSAPRZ.
+OS do legado (Z1_APRHIST em branco): estado virtual pelo Z1_APROVAD (AP_VIRTUAL), sem prazo.
+@param  aDados  {cAprhist, cApvTipo, xApvData, xEnvDt, xDtDigit, cAprovad, cApvMan} (6 e 7 opcionais)
 @return aRet    {cLegenda, cCor}
 /*/
 Static Function AP_LEGENDA(aDados)
-    Local cAp   := AllTrim(cValToChar(aDados[1]))
-    Local cTp   := AllTrim(cValToChar(aDados[2]))
+    Local aVirt := AP_VIRTUAL(aDados[1], aDados[2], If(Len(aDados) >= 6, aDados[6], ""), If(Len(aDados) >= 7, aDados[7], ""))
+    Local cAp   := aVirt[1]
+    Local cTp   := aVirt[2]
     Local lApv  := !Empty(aDados[3])
     Local dEnv  := If(ValType(aDados[4]) == "D", aDados[4], SToD(AllTrim(cValToChar(aDados[4]))))
-    Local xDig  := If(Len(aDados) >= 5, aDados[5], "")
-    Local cDig  := If(ValType(xDig) == "D", DToS(xDig), AllTrim(cValToChar(xDig)))
-    Local lAnt  := !Empty(cDig) .And. cDig < AllTrim(SuperGetMV("MV_CNSAINI", .F., "20261014"))
+
+    // OS do legado (virtual): regras proprias, sem vencimento por prazo.
+    If aVirt[3]
+        Do Case
+        Case cAp == "S"
+            Return If(cTp == "I", {"Aprovada (manual)", "azul"}, {"Aprovada", "verde"})
+        Case cAp == "A"
+            Return {"Nao requer aprovacao", "cinza"}
+        Case lApv
+            Return {"Recusada", "rosa"}
+        Case !Empty(dEnv)
+            Return {"Aguardando cliente", "amarelo"}
+        EndCase
+        Return {"A enviar ao cliente", "azul"}
+    EndIf
 
     Do Case
-    Case lAnt .And. cAp == "A"
-        Return {"Aprovada", "verde"}
-    Case lAnt .And. cAp == "N" .And. !lApv .And. !Empty(dEnv)
-        Return {"Aguardando cliente", "amarelo"}
     Case cAp == "A" .And. Empty(cTp)
         Return {"Nao requer aprovacao", "cinza"}
     Case cAp == "A" .And. cTp == "M"

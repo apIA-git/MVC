@@ -22,9 +22,6 @@ User Function CNS002()
     // Mesmo namespace: precisa do prefixo "u_".
     Private aRotina := u_MenuDef()
 
-    // OS do sistema antigo chegam sem Z1_APRHIST (legenda em branco): converte antes de abrir.
-    U_CNSAPRHIST()
-
     l_oBrowse := FWMBrowse():New()
     If l_oBrowse <> Nil
 
@@ -33,7 +30,8 @@ User Function CNS002()
 
         // Legenda da aprovacao = coluna Aprovacao do portal (U_CNSAPR "LEG").
         For nI := 1 To Len(aLeg)
-            l_oBrowse:AddLegend("apia.cnsa004.U_CNSAPR('LEG',{SZ1->Z1_APRHIST,SZ1->Z1_APVTIPO,SZ1->Z1_APVDATA,SZ1->Z1_ENVDT,SZ1->Z1_DTDIGIT})[1]=='" + ;
+            l_oBrowse:AddLegend("apia.cnsa004.U_CNSAPR('LEG',{SZ1->Z1_APRHIST,SZ1->Z1_APVTIPO,SZ1->Z1_APVDATA,SZ1->Z1_ENVDT,SZ1->Z1_DTDIGIT," + ;
+                "SZ1->Z1_APROVAD,If(SZ1->(FieldPos('Z1_APVMAN'))>0,SZ1->Z1_APVMAN,'')})[1]=='" + ;
                 aLeg[nI][1] + "'", OS_CORAPR(aLeg[nI][2])[1], aLeg[nI][1])
         Next nI
         l_oBrowse:AddLegend(".T.", "WHITE", "Sem aprovacao")
@@ -1437,7 +1435,7 @@ Static Function OS_RESPOSTAOK(cOs, cMsg)
     oJson["mensagem"] := cMsg
     SZ1->(DbSetOrder(1))
     If SZ1->(DbSeek(cFilAnt + PadR(AllTrim(cOs), TamSX3("Z1_OS")[1])))
-        oJson["aprovad"] := AllTrim(SZ1->Z1_APRHIST)
+        oJson["aprovad"] := apia.cnsa004.U_CNSAPR("VIRT", {SZ1->Z1_APRHIST, SZ1->Z1_APVTIPO, SZ1->Z1_APROVAD, ""})[1]
         oJson["interna"] := AllTrim(SZ1->Z1_INTERNO) == "S"
     EndIf
 Return oJson:ToJson()
@@ -1490,6 +1488,8 @@ User Function OS_APILISTAR() As Logical
     Local cSemDe     := ""
     Local cSemAte    := ""
     Local cFApv      := ""
+    Local cApvMan    := ""
+    Local aVirt      := {}
     Local cSemApv    := ""
     Local bErro      := Nil
 
@@ -1499,9 +1499,6 @@ User Function OS_APILISTAR() As Logical
     If U_CNSSERVICO()
         Return OS_ERRO(403, "Usuario sem acesso a este recurso.")
     EndIf
-
-    // OS do sistema antigo chegam sem Z1_APRHIST (legenda em branco): converte antes de listar.
-    U_CNSAPRHIST()
 
     // Sem o ErrorBlock o erro nao cai no Recover. Restaurado em toda saida.
     bErro := ErrorBlock({|e| cErroBlk := cValToChar(e:Description), Break(e)})
@@ -1538,7 +1535,7 @@ User Function OS_APILISTAR() As Logical
                     SELECT Z1_OS, Z1_DTDIGIT, Z1_CLI, Z1_LOJA, Z1_USR, Z1_MODULO, Z1_MOTIV, Z1_TIPO, ;
                         Z1_DTOS, Z1_INTERNO, Z1_LOCAL, Z1_HRINI, Z1_INI, Z1_HRFIM, Z1_FIM, Z1_TRANS, Z1_PREVIST, ;
                         Z1_HRTOT, Z1_TOTAL, Z1_TEC, Z1_NUMPRO, Z1_PV, Z1_ALMOCO, Z1_PROJET, Z1_REVISA, ;
-                        Z1_TAREFA, Z1_CHPSD, Z1_CHTOTVS, Z1_CHHDK, Z1_IDCH, Z1_OSENVCL, Z1_LIN, Z1_VLRHR, Z1_APRHIST, Z1_FATURAR, ;
+                        Z1_TAREFA, Z1_CHPSD, Z1_CHTOTVS, Z1_CHHDK, Z1_IDCH, Z1_OSENVCL, Z1_LIN, Z1_VLRHR, Z1_APRHIST, Z1_APROVAD, Z1_FATURAR, ;
                         Z1_APVTIPO, Z1_APVDATA, Z1_ENVDT, ;
                         COUNT(*) OVER() AS SZ1_TOTAL
                     FROM %Table:SZ1% SZ1
@@ -1548,7 +1545,7 @@ User Function OS_APILISTAR() As Logical
                       AND (%Exp:cSemCli% = 'S' OR Z1_CLI = %Exp:cFCli%)
                       AND (%Exp:cSemDe% = 'S' OR Z1_DTOS >= %Exp:cFDataDe%)
                       AND (%Exp:cSemAte% = 'S' OR Z1_DTOS <= %Exp:cFDataAte%)
-                      AND (%Exp:cSemApv% = 'S' OR INSTR(%Exp:cFApv%, ',' || Z1_APRHIST || ',') > 0)
+                      AND (%Exp:cSemApv% = 'S' OR INSTR(%Exp:cFApv%, ',' || (CASE WHEN TRIM(Z1_APRHIST) IS NULL THEN Z1_APROVAD ELSE Z1_APRHIST END) || ',') > 0)
                       AND (
                             %Exp:cTextoUp% = ''
                             OR UPPER(Z1_OS) LIKE '%'||%Exp:cTextoUp%||'%'
@@ -1586,9 +1583,9 @@ User Function OS_APILISTAR() As Logical
             oLinha := JsonObject():New()
             oLinha['os']             := cOsAtual
             oLinha['dtDigitacao']    := OS_DATAISO((cAlias)->Z1_DTDIGIT)
-            // Agendamentos da OS: o inverso do Z6_TEMOS da Agenda - tecnico + data + horario (15 min).
-            oLinha['qtdAgendas']     := U_CNSOUTL("TEMAGENDA", cTecAtual, StrTran(OS_DATAISO((cAlias)->Z1_DTOS), "-", ""), ;
-                AllTrim((cAlias)->Z1_HRINI), AllTrim((cAlias)->Z1_HRFIM))
+            // Agendamentos da OS: mesmo tecnico + cliente/loja + data, horario a ate 15 min (o inverso do Z6_TEMOS).
+            oLinha['qtdAgendas']     := U_CNSOUTL("TEMAGENDA", cTecAtual, cCliAtual, cLojaAtual, ;
+                StrTran(OS_DATAISO((cAlias)->Z1_DTOS), "-", ""), AllTrim((cAlias)->Z1_HRINI), AllTrim((cAlias)->Z1_HRFIM))
             oLinha['codCliente']     := cCliAtual
             oLinha['lojaCliente']    := cLojaAtual
             oLinha['nomeCliente']    := OS_NOMECLI(cCliAtual, cLojaAtual)
@@ -1630,11 +1627,17 @@ User Function OS_APILISTAR() As Logical
             oLinha['osEnviada']      := AllTrim((cAlias)->Z1_OSENVCL)
             oLinha['linhaPv']        := AllTrim((cAlias)->Z1_LIN)
             oLinha['valorHora']      := (cAlias)->Z1_VLRHR
-            oLinha['status']         := OS_STATUSCALC(AllTrim((cAlias)->Z1_APRHIST), AllTrim((cAlias)->Z1_FATURAR), cTecAtual)
-            oLinha['aprovad']        := AllTrim((cAlias)->Z1_APRHIST)
-            oLinha['apvtipo']        := AllTrim((cAlias)->Z1_APVTIPO)
+            // OS do legado (Z1_APRHIST em branco): estado virtual pelo Z1_APROVAD (Z1_APVMAN so para o "manual" do S).
+            cApvMan := ""
+            If Empty((cAlias)->Z1_APRHIST) .And. AllTrim((cAlias)->Z1_APROVAD) == "S" .And. SZ1->(FieldPos("Z1_APVMAN")) > 0
+                cApvMan := Posicione("SZ1", 1, cFilAnt + (cAlias)->Z1_OS, "Z1_APVMAN")
+            EndIf
+            aVirt := apia.cnsa004.U_CNSAPR("VIRT", {(cAlias)->Z1_APRHIST, (cAlias)->Z1_APVTIPO, (cAlias)->Z1_APROVAD, cApvMan})
+            oLinha['status']         := OS_STATUSCALC(aVirt[1], AllTrim((cAlias)->Z1_FATURAR), cTecAtual)
+            oLinha['aprovad']        := aVirt[1]
+            oLinha['apvtipo']        := aVirt[2]
             oLinha['aprovacao']      := apia.cnsa004.U_CNSAPR("LEG", {(cAlias)->Z1_APRHIST, (cAlias)->Z1_APVTIPO, ;
-                                            (cAlias)->Z1_APVDATA, (cAlias)->Z1_ENVDT, (cAlias)->Z1_DTDIGIT})[1]
+                                            (cAlias)->Z1_APVDATA, (cAlias)->Z1_ENVDT, (cAlias)->Z1_DTDIGIT, (cAlias)->Z1_APROVAD, cApvMan})[1]
             AAdd(aRetorno, oLinha)
 
             (cAlias)->(DbSkip())
@@ -2740,6 +2743,11 @@ User Function OS_APRTELA(cTrans)
         cTexto  := "Pre-recusar a OS " + cOs + "?"
         cOrigem := "M"
     Case cTrans == "APR"
+        // Critica ja no clique (o U_CNSAPR confere de novo ao gravar).
+        If apia.cnsa004.U_CNSAPR("VIRT", {SZ1->Z1_APRHIST, SZ1->Z1_APVTIPO, SZ1->Z1_APROVAD, ""})[1] == "N" .And. Empty(SZ1->Z1_ENVDT)
+            MsgAlert("Envie a OS ao cliente antes de aprovar (status Aguardando cliente).", "Aprovacao de OS")
+            Return
+        EndIf
         cTexto  := "Aprovar manualmente a OS " + cOs + "?"
         cOrigem := "I"
     Case cTrans == "REC"
