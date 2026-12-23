@@ -483,6 +483,11 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
         If !Empty(cErro)
             Return {.F., cErro, "", ""}
         EndIf
+        // Aprovar manual so OS ja enviada (o envio confirma que o tecnico terminou; sem ele pode faltar interacao).
+        If cOrigem == "I" .And. cTrans == "APR" .And. Empty(SZ1->Z1_ENVDT)
+            AP_DESTRAVAR(cOs)
+            Return {.F., "Envie a OS ao cliente antes de aprovar (status Aguardando cliente).", "", ""}
+        EndIf
         // Link: o token tem que seguir na ULTIMA linha da OS (envio novo/invalidacao entre a consulta e a trava).
         If cOrigem == "W"
             aCns := U_CNSAPR("CNS", AP_TXT(jDados, "token"), "T")
