@@ -1290,7 +1290,7 @@ Return AllTrim(Posicione("AA1", 1, xFilial("AA1") + PadR(cCodAnalista, TamSX3("A
 /*/{Protheus.doc} OS_STATUSCALC
 Status da OS no portal.
 @param  cAprovad   Valor de Z1_APRHIST ("S"/"A"/outro)
-@param  cFaturar   "S" se a OS foi faturada (Z1_PV preenchido - pedido de venda gerado); Z1_FATURAR e so "faturavel"
+@param  cFaturar   "S" se a OS foi faturada: faturavel (Z1_FATURAR = S) com Z1_PV e Z1_LIN preenchidos
 @param  cTec       Codigo do tecnico (Z1_TEC) responsavel
 @return cStatus    "aprovada_faturada", "faturada_sem_aprovacao", "aprovada", "recusada", "aguardando_aprovacao" ou "negada"
 /*/
@@ -1638,8 +1638,9 @@ User Function OS_APILISTAR() As Logical
                 cApvMan := Posicione("SZ1", 1, cFilAnt + (cAlias)->Z1_OS, "Z1_APVMAN")
             EndIf
             aVirt := apia.cnsa004.U_CNSAPR("VIRT", {(cAlias)->Z1_APRHIST, (cAlias)->Z1_APVTIPO, (cAlias)->Z1_APROVAD, cApvMan})
-            // Faturada = tem pedido de venda (Z1_PV); o Z1_FATURAR diz so se a OS e faturavel.
-            oLinha['status']         := OS_STATUSCALC(aVirt[1], If(Empty(AllTrim((cAlias)->Z1_PV)), "N", "S"), cTecAtual)
+            // Faturada = faturavel (Z1_FATURAR = S) com pedido e linha (Z1_PV/Z1_LIN); o resto = nao faturada.
+            oLinha['status']         := OS_STATUSCALC(aVirt[1], If(AllTrim((cAlias)->Z1_FATURAR) == "S" .And. ;
+                !Empty(AllTrim((cAlias)->Z1_PV)) .And. !Empty(AllTrim((cAlias)->Z1_LIN)), "S", "N"), cTecAtual)
             oLinha['aprovad']        := aVirt[1]
             oLinha['apvtipo']        := aVirt[2]
             oLinha['aprovacao']      := apia.cnsa004.U_CNSAPR("LEG", {(cAlias)->Z1_APRHIST, (cAlias)->Z1_APVTIPO, ;
