@@ -453,7 +453,7 @@ Static Function CH_POSGRAVACAO(p_oModel)
     Local lNotificarCliente := .F.
     Local lNotificarTecnico := .T.
     Local lOfereceCli := .F.
-    Local lOfereceTec := .F.
+    Local lOfereceTecAlt := .F.
     Local aEnvio      := {}
 
     If Type("cConsulAnterior") <> "C"
@@ -502,22 +502,18 @@ Static Function CH_POSGRAVACAO(p_oModel)
             AAdd(aMudancas, {"Data", cDataAnterior, cDataNovo})
         EndIf
 
-        // Quem recebe: a tela pergunta (CH_PERGUNTAEMAIL); o REST usa as flags notificarCliente/notificarTecnico.
+        // Cliente: a tela pergunta (CH_PERGUNTAEMAIL); o REST usa a flag notificarCliente.
+        // Analista: sempre avisado, sem opcao - designado/assumido (DESIGNA) ou chamado dele alterado (ALTERACAO).
         lOfereceCli := !Empty(cEmailCli) .And. (Len(aMudancas) > 0 .Or. (!Empty(cConsulNovo) .And. cConsulNovo <> cConsulAnterior))
-        lOfereceTec := cConsulNovo <> cConsulAnterior
+        lOfereceTecAlt := Len(aMudancas) > 0 .And. !Empty(cConsulNovo) .And. cConsulNovo == cConsulAnterior
+        lNotificarTecnico := .T.
         If lViaRest
             If lOfereceCli
                 lNotificarCliente := lCnsaNotificarCliente
             EndIf
-            If lOfereceTec
-                lNotificarTecnico := (Type("lCnsaNotificarTecnico") <> "L" .Or. lCnsaNotificarTecnico)
-            EndIf
-        ElseIf lOfereceCli .Or. lOfereceTec
-            aEnvio := CH_PERGUNTAEMAIL("Alteracao do Chamado " + cIdCh, lOfereceCli, lOfereceTec, .F.)
+        ElseIf lOfereceCli
+            aEnvio := CH_PERGUNTAEMAIL("Alteracao do Chamado " + cIdCh, lOfereceCli, .F., .F.)
             lNotificarCliente := aEnvio[1]
-            If lOfereceTec
-                lNotificarTecnico := aEnvio[2]
-            EndIf
         EndIf
 
         If lNotificarTecnico .And. !Empty(cConsulAnterior) .And. cConsulAnterior <> cConsulNovo
@@ -532,6 +528,11 @@ Static Function CH_POSGRAVACAO(p_oModel)
 
         If lNotificarCliente .And. Len(aMudancas) > 0
             CH_EMAIL("ALTERACAO", cEmailCli, cIdCh, aMudancas)
+        EndIf
+
+        // Chamado do analista alterado (tecnico mantido): ele recebe o que mudou.
+        If lNotificarTecnico .And. lOfereceTecAlt
+            CH_EMAIL("ALTERACAO", AllTrim(Posicione("AA1", 1, xFilial("AA1") + cConsulNovo, "AA1_EMAIL")), cIdCh, aMudancas)
         EndIf
     EndIf
 
@@ -1319,9 +1320,10 @@ User Function CH_ASSUMIRTELA()
         Return
     EndIf
 
-    aEnvio := CH_PERGUNTAEMAIL("Assumir Chamado " + AllTrim(ZA1->ZA1_IDCH), !Empty(AllTrim(ZA1->ZA1_EMAIL)), .T.)
+    // Analista sempre recebe ao assumir; so pergunta do cliente.
+    aEnvio := CH_PERGUNTAEMAIL("Assumir Chamado " + AllTrim(ZA1->ZA1_IDCH), !Empty(AllTrim(ZA1->ZA1_EMAIL)), .F.)
     lNotificarCliente := aEnvio[1]
-    lNotificarTecnico := aEnvio[2]
+    lNotificarTecnico := .T.
 
     aResultado := CH_NUCLEOASSUMIR(AllTrim(ZA1->ZA1_IDCH), lNotificarCliente, lNotificarTecnico)
 
@@ -1544,9 +1546,9 @@ Static Function CH_NUCLEOINCLUIR(cAssunto, cDtAbertura, cTipo, cCodCliente, cLoj
     End Sequence
     ErrorBlock(bErro)
 
-    // E-mail de designacao so se ja nasce com tecnico (depois de gravar).
+    // E-mail de designacao so se ja nasce com tecnico (depois de gravar). Na inclusao o analista e sempre avisado.
     If aRet[1] == 200 .And. !Empty(cCodConsultor)
-        CH_EMAIL("DESIGNA", "", cIdCh, cCodConsultor, .F., lNotificarTecnico)
+        CH_EMAIL("DESIGNA", "", cIdCh, cCodConsultor, .F., .T.)
     EndIf
 
 Return aRet
