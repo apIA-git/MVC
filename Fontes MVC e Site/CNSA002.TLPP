@@ -448,6 +448,11 @@ Static Function OS_NUCLEOCOPIAR(cOsOrigem)
     If !SZ1->(DbSeek(cFilAnt + PadR(cOsOrigem, TamSX3("Z1_OS")[1])))
         Return {.F., "OS nao encontrada.", ""}
     EndIf
+    // OS de outro analista: so visualizar (copiar so o analista dela ou o admin, AA1_RSPMNT = 1).
+    If AllTrim(SZ1->Z1_TEC) != AllTrim(Posicione("AA1", 4, xFilial("AA1") + __cUserId, "AA1_CODTEC")) .And. ;
+            AllTrim(Posicione("AA1", 4, xFilial("AA1") + __cUserId, "AA1_RSPMNT")) != "1"
+        Return {.F., "Somente o analista da OS ou um administrador pode copia-la.", ""}
+    EndIf
     cIdCh := AllTrim(SZ1->Z1_IDCH)
 
     For nI := 1 To SZ1->(FCount())

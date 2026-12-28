@@ -569,6 +569,11 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
         If !Empty(cErro)
             Return {.F., cErro, "", ""}
         EndIf
+        // Mesma regra do alterar: OS de outro analista so o administrador envia.
+        If !AP_RESPMAN() .And. AllTrim(SZ1->Z1_TEC) != AllTrim(Posicione("AA1", 4, xFilial("AA1") + __cUserId, "AA1_CODTEC"))
+            AP_DESTRAVAR(cOs)
+            Return {.F., "Somente o analista da OS ou o administrador pode envia-la ao cliente.", "", ""}
+        EndIf
         cOs   := SZ1->Z1_OS
         cNovo := AllTrim(SZ1->Z1_APVTIPO)
         aPara := apia.cnsa002.U_OS_APRPUB("DESTINO", cOs)
