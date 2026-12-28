@@ -163,6 +163,8 @@ Static Function OS_MONTARMODEL(nOperAtivar, bTela)
         // Numero AA + sequencia do ano no lugar do inicializador (LoadValue: Z1_OS nao e editavel).
         If nOperAtivar == 3
             l_oModel:GetModel("SZ1MASTER"):LoadValue("Z1_OS", OS_PROXIMONUM())
+            // Faturavel (S) como no legado; faturada e o Z1_PV.
+            l_oModel:GetModel("SZ1MASTER"):LoadValue("Z1_FATURAR", "S")
             // Hora da digitacao (a data vem do dicionario).
             l_oModel:GetModel("SZ1MASTER"):LoadValue("Z1_HRDIGIT", OS_HORACAMPO(Left(Time(), 5), "Z1_HRDIGIT"))
             // Analista = tecnico do usuario logado (pode trocar na tela).
@@ -425,9 +427,10 @@ Static Function OS_NUCLEOCOPIAR(cOsOrigem)
     Local aFields    := {}
     Local nI         := 0
     Local cOsNova    := ""
+    // Z1_PV/Z1_LIN (pedido de venda = faturada) nao vao para a copia: a OS nova nao foi faturada.
     Local aFixos     := {"Z1_OS", "Z1_FILIAL", "Z1_DTDIGIT", "Z1_APRHIST", "Z1_APROVAD", "Z1_FATURAR", ;
         "Z1_APVDOR", "Z1_APVMAIL", "Z1_APVIP", "Z1_APVDATA", "Z1_APVHORA", ;
-        "Z1_VLRHR", "D_E_L_E_T_", "R_E_C_N_O_", "R_E_C_D_E_L_"}
+        "Z1_VLRHR", "Z1_PV", "Z1_LIN", "D_E_L_E_T_", "R_E_C_N_O_", "R_E_C_D_E_L_"}
     Local oModel     := Nil
     Local oModelSZ1  := Nil
     Local lOk        := .F.
@@ -473,7 +476,8 @@ Static Function OS_NUCLEOCOPIAR(cOsOrigem)
         oModelSZ1:LoadValue("Z1_HRDIGIT", OS_HORACAMPO(Left(Time(), 5), "Z1_HRDIGIT"))
         oModelSZ1:SetValue("Z1_APRHIST", "N")
         oModelSZ1:SetValue("Z1_APROVAD", "N")
-        oModelSZ1:SetValue("Z1_FATURAR", "N")
+        // Faturavel (S) como no legado; faturada e o Z1_PV.
+        oModelSZ1:SetValue("Z1_FATURAR", "S")
         oModelSZ1:SetValue("Z1_APVDOR",  "")
         oModelSZ1:SetValue("Z1_APVMAIL", "")
         oModelSZ1:SetValue("Z1_APVIP",   "")
@@ -696,7 +700,8 @@ Static Function OS_NUCLEOINCLUIR(jQuery)
         OS_SETOPC(oModelSZ1, jQuery, {{"codAnalista", "Z1_TEC"}})
         oModelSZ1:SetValue("Z1_APRHIST", "N")
         oModelSZ1:SetValue("Z1_APROVAD", "N")
-        oModelSZ1:SetValue("Z1_FATURAR", "N")
+        // Faturavel (S) como no legado; faturada e o Z1_PV.
+        oModelSZ1:SetValue("Z1_FATURAR", "S")
 
         cVal := AllTrim(OS_LERJSONTXT(jQuery,"osInterna"))
         oModelSZ1:SetValue("Z1_INTERNO", If(Empty(cVal), "N", cVal))
@@ -1285,7 +1290,7 @@ Return AllTrim(Posicione("AA1", 1, xFilial("AA1") + PadR(cCodAnalista, TamSX3("A
 /*/{Protheus.doc} OS_STATUSCALC
 Status da OS no portal.
 @param  cAprovad   Valor de Z1_APRHIST ("S"/"A"/outro)
-@param  cFaturar   Valor de Z1_FATURAR ("S"/outro)
+@param  cFaturar   "S" se a OS foi faturada (Z1_PV preenchido - pedido de venda gerado); Z1_FATURAR e so "faturavel"
 @param  cTec       Codigo do tecnico (Z1_TEC) responsavel
 @return cStatus    "aprovada_faturada", "faturada_sem_aprovacao", "aprovada", "recusada", "aguardando_aprovacao" ou "negada"
 /*/
@@ -1633,7 +1638,8 @@ User Function OS_APILISTAR() As Logical
                 cApvMan := Posicione("SZ1", 1, cFilAnt + (cAlias)->Z1_OS, "Z1_APVMAN")
             EndIf
             aVirt := apia.cnsa004.U_CNSAPR("VIRT", {(cAlias)->Z1_APRHIST, (cAlias)->Z1_APVTIPO, (cAlias)->Z1_APROVAD, cApvMan})
-            oLinha['status']         := OS_STATUSCALC(aVirt[1], AllTrim((cAlias)->Z1_FATURAR), cTecAtual)
+            // Faturada = tem pedido de venda (Z1_PV); o Z1_FATURAR diz so se a OS e faturavel.
+            oLinha['status']         := OS_STATUSCALC(aVirt[1], If(Empty(AllTrim((cAlias)->Z1_PV)), "N", "S"), cTecAtual)
             oLinha['aprovad']        := aVirt[1]
             oLinha['apvtipo']        := aVirt[2]
             oLinha['aprovacao']      := apia.cnsa004.U_CNSAPR("LEG", {(cAlias)->Z1_APRHIST, (cAlias)->Z1_APVTIPO, ;
