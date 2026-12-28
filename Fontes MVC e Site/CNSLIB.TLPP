@@ -453,6 +453,7 @@ Return aRet
 // Lupa de Tarefa (AF9) - SEMPRE filtrada por projeto (AF9_PROJET),
 // confirmado por Henrique: a tarefa e sempre filha de um projeto especifico.
 // campos: AF9_TAREFA (codigo), AF9_DESCRI (descricao).
+// So tarefas abertas: AF9_DTAUF em branco ou maior que hoje.
 //
 // SIMPLIFICACAO ASSUMIDA (Henrique, confere): a AF9 tambem tem AF9_REVISA
 // (o projeto pode ter mais de uma revisao/versao, cada uma com seu proprio
@@ -493,6 +494,7 @@ Static Function CNS001_TARLUPA(cFiltro, cProjeto)
         WHERE AF9_FILIAL = %xFilial:AF9%
           AND AF9.%NotDel%
           AND AF9_PROJET = %Exp:cProjeto%
+          AND (TRIM(AF9_DTAUF) IS NULL OR AF9_DTAUF > %Exp:DToS(Date())%)
           AND (UPPER(AF9_TAREFA) LIKE '%' || %Exp:cFiltroUp% || '%' OR UPPER(AF9_DESCRI) LIKE '%' || %Exp:cFiltroUp2% || '%')
         ORDER BY AF9_TAREFA
     EndSql
@@ -1730,31 +1732,24 @@ User Function CNSOUTL(cAcao, x1, x2, x3, x4, x5, x6)
         xRet := CNS001_AGENDANAOCOBRA(x1, x2, x3, x4, x5, x6)
 
     //--- Quantos agendamentos (SZ6) a OS tem? O inverso do Z6_TEMOS (CNS003TemOS do Luiz) -----
-    // Regra do chefe: mesmo tecnico + mesmo cliente (e loja) + mesma data, horario inicial e final
-    // a ate 15 min para mais ou para menos. x1 tecnico, x2 cliente, x3 loja, x4 data AAAAMMDD,
-    // x5 hora inicial, x6 hora final -> quantidade (0 = nenhum). Hora invalida nao casa (ex.: ferias).
+    // Mesma regra do Luiz (23/12): mesmo tecnico + mesmo cliente + mesma data; loja so quando as duas
+    // estao preenchidas. O horario nao conta. x1 tecnico, x2 cliente, x3 loja, x4 data AAAAMMDD
+    // (x5/x6 horario: nao usados, mantidos para quem chama) -> quantidade (0 = nenhum).
     Case cAcao == "TEMAGENDA"
         xRet := 0
-        If CNS001_AGENDANAOCOBRA_MIN(x5) >= 0 .And. CNS001_AGENDANAOCOBRA_MIN(x6) >= 0
+        If !Empty(AllTrim(x1)) .And. !Empty(AllTrim(x2)) .And. Len(AllTrim(x4)) == 8
             cAlias := GetNextAlias()
             BeginSql Alias cAlias
-                SELECT Z6_LOJA, Z6_HMINI, Z6_HMFIM
+                SELECT COUNT(*) QTD
                 FROM %Table:SZ6% SZ6
                 WHERE Z6_FILIAL  = %xFilial:SZ6%
                   AND Z6_TECNICO = %Exp:AllTrim(x1)%
                   AND Z6_CLIENTE = %Exp:AllTrim(x2)%
                   AND Z6_DTAGE   = %Exp:AllTrim(x4)%
+                  AND (%Exp:AllTrim(x3)% = ' ' OR Z6_LOJA = ' ' OR Z6_LOJA = %Exp:AllTrim(x3)%)
                   AND %NotDel%
             EndSql
-            While !(cAlias)->(Eof())
-                If (Empty(AllTrim(x3)) .Or. AllTrim((cAlias)->Z6_LOJA) == AllTrim(x3)) .And. ;
-                        CNS001_AGENDANAOCOBRA_MIN((cAlias)->Z6_HMINI) >= 0 .And. CNS001_AGENDANAOCOBRA_MIN((cAlias)->Z6_HMFIM) >= 0 .And. ;
-                        Abs(CNS001_AGENDANAOCOBRA_MIN((cAlias)->Z6_HMINI) - CNS001_AGENDANAOCOBRA_MIN(x5)) <= 15 .And. ;
-                        Abs(CNS001_AGENDANAOCOBRA_MIN((cAlias)->Z6_HMFIM) - CNS001_AGENDANAOCOBRA_MIN(x6)) <= 15
-                    xRet++
-                EndIf
-                (cAlias)->(DbSkip())
-            EndDo
+            xRet := (cAlias)->QTD
             (cAlias)->(DbCloseArea())
         EndIf
 

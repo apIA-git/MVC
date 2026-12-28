@@ -1583,7 +1583,7 @@ User Function OS_APILISTAR() As Logical
             oLinha := JsonObject():New()
             oLinha['os']             := cOsAtual
             oLinha['dtDigitacao']    := OS_DATAISO((cAlias)->Z1_DTDIGIT)
-            // Agendamentos da OS: mesmo tecnico + cliente/loja + data, horario a ate 15 min (o inverso do Z6_TEMOS).
+            // Agendamentos da OS: mesmo tecnico + cliente/loja + data, sem horario (mesma regra do Z6_TEMOS).
             oLinha['qtdAgendas']     := U_CNSOUTL("TEMAGENDA", cTecAtual, cCliAtual, cLojaAtual, ;
                 StrTran(OS_DATAISO((cAlias)->Z1_DTOS), "-", ""), AllTrim((cAlias)->Z1_HRINI), AllTrim((cAlias)->Z1_HRFIM))
             oLinha['codCliente']     := cCliAtual
