@@ -309,8 +309,9 @@ User Function CNSAPR(cTrans, xAlvo, cOrigem, jDados)
             Do Case
             Case cAntes == "S"
                 aRet := {.F., "OS aprovada nao pode ser excluida.", cAntes, ""}
-            Case AllTrim(SZ1->Z1_FATURAR) == "S"
-                aRet := {.F., "OS faturada nao pode ser excluida.", cAntes, ""}
+            // Faturada = tem pedido de venda (Z1_PV); Z1_FATURAR e so "faturavel".
+            Case !Empty(AllTrim(SZ1->Z1_PV))
+                aRet := {.F., "OS faturada (com pedido de venda) nao pode ser excluida.", cAntes, ""}
             Case !AP_RESPMAN() .And. AllTrim(SZ1->Z1_TEC) != AllTrim(Posicione("AA1", 4, xFilial("AA1") + __cUserId, "AA1_CODTEC"))
                 aRet := {.F., "Somente o analista da OS ou o administrador pode exclui-la.", cAntes, ""}
             EndCase
