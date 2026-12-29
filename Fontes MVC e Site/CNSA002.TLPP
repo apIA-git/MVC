@@ -1593,9 +1593,9 @@ User Function OS_APILISTAR() As Logical
             oLinha := JsonObject():New()
             oLinha['os']             := cOsAtual
             oLinha['dtDigitacao']    := OS_DATAISO((cAlias)->Z1_DTDIGIT)
-            // Agendamentos da OS: mesmo tecnico + cliente/loja + data, sem horario (mesma regra do Z6_TEMOS).
-            oLinha['qtdAgendas']     := U_CNSOUTL("TEMAGENDA", cTecAtual, cCliAtual, cLojaAtual, ;
-                StrTran(OS_DATAISO((cAlias)->Z1_DTOS), "-", ""), AllTrim((cAlias)->Z1_HRINI), AllTrim((cAlias)->Z1_HRFIM))
+            // Tem agenda (padrao Protheus 1=Sim, 2=Nao): mesmo tecnico + cliente/loja + data, sem horario (regra do Z6_TEMOS).
+            oLinha['temAgenda']      := If(U_CNSOUTL("TEMAGENDA", cTecAtual, cCliAtual, cLojaAtual, ;
+                StrTran(OS_DATAISO((cAlias)->Z1_DTOS), "-", ""), AllTrim((cAlias)->Z1_HRINI), AllTrim((cAlias)->Z1_HRFIM)) > 0, "1", "2")
             oLinha['codCliente']     := cCliAtual
             oLinha['lojaCliente']    := cLojaAtual
             oLinha['nomeCliente']    := OS_NOMECLI(cCliAtual, cLojaAtual)
@@ -1633,7 +1633,7 @@ User Function OS_APILISTAR() As Logical
             oLinha['chamadoTotvs']   := AllTrim((cAlias)->Z1_CHTOTVS)
             oLinha['chamado']        := AllTrim((cAlias)->Z1_IDCH)
             oLinha['chamados']       := OS_ZA3("LER", cOsAtual, (cAlias)->Z1_IDCH)
-            oLinha['qtdChamados']    := Len(oLinha['chamados'])
+            oLinha['temChamado']     := If(Len(oLinha['chamados']) > 0, "1", "2")
             oLinha['osEnviada']      := AllTrim((cAlias)->Z1_OSENVCL)
             oLinha['linhaPv']        := AllTrim((cAlias)->Z1_LIN)
             oLinha['valorHora']      := (cAlias)->Z1_VLRHR

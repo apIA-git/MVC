@@ -378,6 +378,8 @@ Static Function CNS001_CLILUPA(cFiltro)
         FROM %Table:SA1% SA1
         WHERE A1_FILIAL = %xFilial:SA1%
           AND %NotDel%
+          // A1_MSBLQL "Bloqueado?": 1 = bloqueado (nao trabalhamos mais) fica fora; 2 ou vazio = ativo.
+          AND A1_MSBLQL <> '1'
           AND (UPPER(A1_COD) LIKE '%' || %Exp:cFiltroUp% || '%' OR UPPER(A1_NOME) LIKE '%' || %Exp:cFiltroUp2% || '%' OR UPPER(A1_NREDUZ) LIKE '%' || %Exp:cFiltroUp2% || '%')
         ORDER BY A1_NOME
     EndSql
