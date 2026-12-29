@@ -6,6 +6,7 @@
 # Ferramentas locais
 .claude/
 .superpowers/
+.vscode/.advpl/_binary_*.tlpp
 
 # Diversos
 *.log
