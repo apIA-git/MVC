@@ -117,7 +117,10 @@ User Function CNS001_COMPONENTES_LISTAR() As Logical
         Return oRest:setStatusResponse(200, cResposta)
 
     Recover Using oErro
-        ErrorBlock(bErro)
+        // Sem bloco anterior o ErrorBlock(Nil) da erro e esconde a mensagem original.
+        If ValType(bErro) == "B"
+            ErrorBlock(bErro)
+        EndIf
         If oErro != Nil
             Return oRest:setStatusResponse(500, '{"resultado":false,"erro":"' + CNS001_LUPA_JSONESC(U_CNSOUTL("ERRO", cErroBlk, oErro)) + '"}')
         EndIf
@@ -453,7 +456,7 @@ Return aRet
 // Lupa de Tarefa (AF9) - SEMPRE filtrada por projeto (AF9_PROJET),
 // confirmado por Henrique: a tarefa e sempre filha de um projeto especifico.
 // campos: AF9_TAREFA (codigo), AF9_DESCRI (descricao).
-// So tarefas abertas: AF9_DTAUF em branco ou maior que hoje.
+// So tarefas abertas: AF9_DTATUF (Data Final Realizada) em branco ou maior que hoje.
 //
 // SIMPLIFICACAO ASSUMIDA (Henrique, confere): a AF9 tambem tem AF9_REVISA
 // (o projeto pode ter mais de uma revisao/versao, cada uma com seu proprio
@@ -494,7 +497,7 @@ Static Function CNS001_TARLUPA(cFiltro, cProjeto)
         WHERE AF9_FILIAL = %xFilial:AF9%
           AND AF9.%NotDel%
           AND AF9_PROJET = %Exp:cProjeto%
-          AND (TRIM(AF9_DTAUF) IS NULL OR AF9_DTAUF > %Exp:DToS(Date())%)
+          AND (TRIM(AF9_DTATUF) IS NULL OR AF9_DTATUF > %Exp:DToS(Date())%)
           AND (UPPER(AF9_TAREFA) LIKE '%' || %Exp:cFiltroUp% || '%' OR UPPER(AF9_DESCRI) LIKE '%' || %Exp:cFiltroUp2% || '%')
         ORDER BY AF9_TAREFA
     EndSql
