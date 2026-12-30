@@ -1501,6 +1501,10 @@ User Function OS_APILISTAR() As Logical
     Local cApvMan    := ""
     Local aVirt      := {}
     Local cSemApv    := ""
+    Local cFChCli    := ""
+    Local cFChTot    := ""
+    Local cSemChCli  := ""
+    Local cSemChTot  := ""
     Local bErro      := Nil
 
     oRest:setKeyHeaderResponse("Content-Type", "application/json")
@@ -1537,6 +1541,11 @@ User Function OS_APILISTAR() As Logical
         cFApv   := StrTran(Upper(AllTrim(OS_LERJSONTXT(jQuery, "aprovad"))), " ", "")
         cSemApv := If(Empty(cFApv), "S", "N")
         cFApv   := "," + cFApv + ","
+        // Chamado Cliente / TOTVS: numero exato, sem espacos e sem diferenca de maiusculas (digitado a mao).
+        cFChCli   := Upper(AllTrim(OS_LERJSONTXT(jQuery, "chamadoCliente")))
+        cFChTot   := Upper(AllTrim(OS_LERJSONTXT(jQuery, "chamadoTotvs")))
+        cSemChCli := If(Empty(cFChCli), "S", "N")
+        cSemChTot := If(Empty(cFChTot), "S", "N")
 
         BeginSql Alias cAlias
             SELECT * FROM (
@@ -1553,6 +1562,8 @@ User Function OS_APILISTAR() As Logical
                       AND %NotDel%
                       AND (%Exp:cSemTec% = 'S' OR Z1_TEC = %Exp:cFTec%)
                       AND (%Exp:cSemCli% = 'S' OR Z1_CLI = %Exp:cFCli%)
+                      AND (%Exp:cSemChCli% = 'S' OR UPPER(TRIM(Z1_CHPSD)) = %Exp:cFChCli%)
+                      AND (%Exp:cSemChTot% = 'S' OR UPPER(TRIM(Z1_CHTOTVS)) = %Exp:cFChTot%)
                       AND (%Exp:cSemDe% = 'S' OR Z1_DTOS >= %Exp:cFDataDe%)
                       AND (%Exp:cSemAte% = 'S' OR Z1_DTOS <= %Exp:cFDataAte%)
                       AND (%Exp:cSemApv% = 'S' OR INSTR(%Exp:cFApv%, ',' || (CASE WHEN TRIM(Z1_APRHIST) IS NULL THEN Z1_APROVAD ELSE Z1_APRHIST END) || ',') > 0)
