@@ -89,9 +89,12 @@ User Function CNS001_COMPONENTES_LISTAR() As Logical
             Case cTipoParam == "chamado"
                 // Cliente opcional: a OS pode vincular o chamado antes de escolher o cliente.
                 aItens := CNS001_CHAMLUPA(cFiltroParam, cClienteParam, If(Empty(cLojaParam), "01", cLojaParam))
+            Case cTipoParam == "chamadocliente" .Or. cTipoParam == "chamadototvs"
+                // Filtro da OS: Chamado Cliente (Z1_CHPSD) / TOTVS (Z1_CHTOTVS) ja usados nas OS.
+                aItens := CNS001_CHOSLUPA(cFiltroParam, If(cTipoParam == "chamadocliente", "C", "T"))
             OtherWise
                 ErrorBlock(bErro)
-                Return oRest:setStatusResponse(400, '{"resultado":false,"erro":"Informe um tipo valido (?tipo=tecnico, cliente, projeto, tarefa, modulo, motivo, servico, proposta ou chamado)."}')
+                Return oRest:setStatusResponse(400, '{"resultado":false,"erro":"Informe um tipo valido (?tipo=tecnico, cliente, projeto, tarefa, modulo, motivo, servico, proposta, chamado, chamadocliente ou chamadototvs)."}')
         EndCase
 
         // sugestao=1: lista do portal enquanto digita (fora da lupa) - mesma busca,
@@ -538,6 +541,46 @@ Return CNS001_GENERICALUPA(cFiltro, "Z2")
 ////////////////////////////////////////////////////////////////////////////////
 Static Function CNS001_MOTIVLUPA(cFiltro)
 Return CNS001_GENERICALUPA(cFiltro, "Z1")
+
+////////////////////////////////////////////////////////////////////////////////
+// Lupa do filtro da OS: Chamado Cliente (cQual "C" = Z1_CHPSD) ou TOTVS
+// ("T" = Z1_CHTOTVS) que ja existem nas OS, um por numero, mais recente
+// primeiro, com o cliente e quantas OS usam. "0" = sem chamado cliente.
+////////////////////////////////////////////////////////////////////////////////
+Static Function CNS001_CHOSLUPA(cFiltro, cQual)
+    Local aRet      := {}
+    Local oLinha    := Nil
+    Local cAlias    := GetNextAlias()
+    Local cFiltroUp := Upper(cFiltro)
+
+    BeginSql Alias cAlias
+        SELECT * FROM (
+            SELECT CH, MAX(Z1_CLI) CLI, MAX(Z1_LOJA) LOJA, COUNT(*) QTD
+            FROM (
+                SELECT TRIM(CASE WHEN %Exp:cQual% = 'C' THEN Z1_CHPSD ELSE Z1_CHTOTVS END) CH, Z1_CLI, Z1_LOJA, Z1_DTOS
+                FROM %Table:SZ1% SZ1
+                WHERE Z1_FILIAL = %xFilial:SZ1%
+                  AND %NotDel%
+            ) CHOS
+            WHERE CH IS NOT NULL AND CH <> '0'
+              AND UPPER(CH) LIKE '%' || %Exp:cFiltroUp% || '%'
+            GROUP BY CH
+            ORDER BY MAX(Z1_DTOS) DESC
+        )
+        WHERE ROWNUM <= 100
+    EndSql
+
+    While !(cAlias)->(Eof())
+        oLinha := JsonObject():New()
+        oLinha['codigo']      := CNS001_LUPA_COMPSTR((cAlias)->CH)
+        oLinha['complemento'] := cValToChar((cAlias)->QTD)
+        oLinha['descricao']   := CNS001_LUPA_COMPSTR(Posicione("SA1", 1, xFilial("SA1") + (cAlias)->CLI + (cAlias)->LOJA, "A1_NREDUZ"))
+        AAdd(aRet, oLinha)
+        (cAlias)->(DbSkip())
+    EndDo
+    (cAlias)->(DbCloseArea())
+
+Return aRet
 
 ////////////////////////////////////////////////////////////////////////////////
 // Consulta comum as tabelas genericas (SX5) - Modulo e Motivo da OS
