@@ -1544,6 +1544,31 @@ User Function CNSAP_HIS() As Logical
 
 Return oRest:setStatusResponse(200, oJson:ToJson())
 
+/*/{Protheus.doc} CNSAOS_IMP
+GET /CNSAOSIMPRIMIR?os= - HTML da OS no leiaute do e-mail ao cliente (resumo, descricao e interacoes),
+sem o botao de aprovar, para o portal imprimir.
+/*/
+@Get(endpoint="/CNSAOSIMPRIMIR")
+User Function CNSAOS_IMP() As Logical
+    Local jQuery := oRest:getQueryRequest() As Json
+    Local cOs    := AP_TXT(jQuery, "os")
+    Local oJson  := JsonObject():New()
+
+    // Usuario de servico (pagina do cliente) so acessa /CNSAAPROVA.
+    If U_CNSSERVICO()
+        Return AP_ERRO(403, "Usuario sem acesso a este recurso.")
+    EndIf
+    If !AP_SZ1(cOs)
+        Return AP_ERRO(404, "OS nao encontrada.")
+    EndIf
+    oRest:setKeyHeaderResponse("Content-Type", "application/json")
+    oJson["os"]   := AllTrim(cOs)
+    oJson["html"] := apia.cnsa001.U_CH_HTMLPUB("", "Ordem de Servi&ccedil;o " + AllTrim(cOs), "", ;
+        "Resumo do atendimento realizado.", apia.cnsa002.U_OS_APRPUB("RESUMO", cOs), ;
+        "Descri&ccedil;&atilde;o", AP_DESCHTML(cOs), "")
+
+Return oRest:setStatusResponse(200, oJson:ToJson())
+
 /*/{Protheus.doc} CNSAAP_GET
 GET /CNSAAPROVA?token= - pagina do cliente (Aprovador-OS) consulta o link.
 404 = invalido/expirado/usado (resposta generica); 409 = OS ja decidida.
